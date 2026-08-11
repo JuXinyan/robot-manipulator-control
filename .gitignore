@@ -67,3 +67,18 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# add
+cmake-build-*/
+.vscode/
+.idea/
+
+*.log
+*.csv
+
+# Generated simulation output
+results/
+logs/
+
+**/build/
+**/MUJOCO_LOG.TXT
