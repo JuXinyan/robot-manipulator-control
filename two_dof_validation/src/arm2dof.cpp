@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <cmath>
 
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
@@ -101,9 +102,11 @@ void scroll(GLFWwindow* window, double xoffset, double yoffset) {
 }
 
 
-// main function
+// ====================================================================
+// =========================== main function ===========================
+// ====================================================================
 int main(int argc, const char** argv) {
-
+  // ======================= Model & Data ===================
   char error[1000];
   m = mj_loadXML("models/arm2dof.xml", nullptr, error, 1000);
   if (!m) {
@@ -111,21 +114,51 @@ int main(int argc, const char** argv) {
       return EXIT_FAILURE;
   }
 
-  // ======================= DEBUG ===================
-  std::cout << "nq = " << m->nq << std::endl;
-  std::cout << "nv = " << m->nv << std::endl;
-  std::cout << "nu = " << m->nu << std::endl;
-
   // make data
   d = mj_makeData(m);
 
-  // ======================= DEBUG ===================
-  d->qpos[0] = 30 * M_PI / 180.0; // Convert to radian
-  d->qpos[1] = 60 * M_PI / 180.0;
-  std::cout << "q = ["
-          << d->qpos[0] << ", "
-          << d->qpos[1] << "]\n";
+  // Useful Variables
+  // joint ID
+  int joint1_id = mj_name2id(m, mjOBJ_JOINT, "shoulder"); // link0 to link1
+  int joint2_id = mj_name2id(m, mjOBJ_JOINT, "elbow");    // link1 to link2
 
+  // link ID
+  int link1_id = mj_name2id(m, mjOBJ_BODY, "link1");
+  int link2_id = mj_name2id(m, mjOBJ_BODY, "link2");
+
+  // site ID
+  int end_effector_id = mj_name2id(m, mjOBJ_SITE, "end_effector");
+
+  // Check ID
+  if (joint1_id == -1 ||
+      joint2_id == -1 ||
+      link1_id == -1 ||
+      link2_id == -1 ||
+      end_effector_id == -1) {
+    std::cerr << "Failed to find MuJoCo object ID.\n";
+    return EXIT_FAILURE;
+  }
+
+  int joint1_qpos_addr = m->jnt_qposadr[joint1_id];
+  int joint2_qpos_addr = m->jnt_qposadr[joint2_id];
+
+  double link1_mass = m->body_mass[link1_id];
+  double link2_mass = m->body_mass[link2_id];
+
+  const mjtNum* body2_pos_in_body1 = m->body_pos + 3 * link2_id;
+  const mjtNum* ee_pos_in_body2 = m->site_pos + 3 * end_effector_id;
+
+  double link1_len = std::hypot(
+    body2_pos_in_body1[0],
+    body2_pos_in_body1[1],
+    body2_pos_in_body1[2]
+  );
+
+  double link2_len = std::hypot(
+    ee_pos_in_body2[0],
+    ee_pos_in_body2[1],
+    ee_pos_in_body2[2]
+  );
 
   // init GLFW
   if (!glfwInit()) {
@@ -139,6 +172,7 @@ int main(int argc, const char** argv) {
 
   // initialize visualization data structures
   mjv_defaultCamera(&cam);
+  cam.distance = 10.0;
   mjv_defaultOption(&opt);
   mjv_defaultScene(&scn);
   mjr_defaultContext(&con);
@@ -153,6 +187,9 @@ int main(int argc, const char** argv) {
   glfwSetMouseButtonCallback(window, mouse_button);
   glfwSetScrollCallback(window, scroll);
 
+  // ====================================================================
+  // =========================== main loop ===========================
+  // ====================================================================
   // run main loop, target real-time simulation and 60 fps rendering
   while (!glfwWindowShouldClose(window)) {
     // advance interactive simulation for 1/60 sec
@@ -177,6 +214,27 @@ int main(int argc, const char** argv) {
 
     // process pending GUI events, call GLFW callbacks
     glfwPollEvents();
+
+    mj_forward(m, d); // 消除mj_step导致的d->qxx[]步调不一致问题
+    // mj_step干的是先算derived data (如kinematics)，随后积分更新 非-derived-data q为q_new
+    // 导致后面调用derived-data时候调用的是old frame中的q_new值索引
+    // mj_forward用q_new重新算一遍derived data，更新derived-data，和 非-derived-data 步调一致
+
+    // Get Joint angular values, calculating FK numerically
+    double theta_1 = d->qpos[joint1_qpos_addr];
+    double theta_2 = d->qpos[joint2_qpos_addr];
+    double x_ee_fk = link1_len * std::cos(theta_1) + link2_len * std::cos(theta_1 + theta_2);
+    double y_ee_fk = link1_len * std::sin(theta_1) + link2_len * std::sin(theta_1 + theta_2);
+    std::cout << "FK End-effector position, x: " << x_ee_fk << ", y: " << y_ee_fk << std::endl;
+
+    // Compare with World Frame MuJoCo value
+    double x_ee = d->site_xpos[3 * end_effector_id + 0];
+    double y_ee = d->site_xpos[3 * end_effector_id + 1];
+    std::cout << "World End-effector position, x: " << x_ee << ", y: " << y_ee << std::endl;
+
+    if (std::abs(x_ee - x_ee_fk) > 1e-7 || std::abs(y_ee - y_ee_fk) > 1e-7) {
+      std::cout << "Difference!!!" << "e_x: " << x_ee - x_ee_fk << ", e_y: " << y_ee - y_ee_fk;
+    }
   }
 
   //free visualization storage
