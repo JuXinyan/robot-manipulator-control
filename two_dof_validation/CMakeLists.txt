@@ -16,6 +16,7 @@ link_directories("${MUJOCO_DIR}/lib")
 
 add_executable(arm2dof
     src/arm2dof.cpp
+    src/trajectory.cpp
 )
 
 target_link_libraries(arm2dof
@@ -23,4 +24,9 @@ target_link_libraries(arm2dof
     mujoco
     Eigen3::Eigen
     glfw
+)
+
+target_include_directories(arm2dof
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
