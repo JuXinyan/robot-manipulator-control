@@ -17,6 +17,8 @@
 #include <cstring>
 #include <iostream>
 #include <cmath>
+#include <Eigen/Dense>
+#include <vector>
 
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
@@ -117,7 +119,8 @@ int main(int argc, const char** argv) {
   // make data
   d = mj_makeData(m);
 
-  // Useful Variables
+  // ====================================================================
+  // ========================= Useful Variables =========================
   // joint ID
   int joint1_id = mj_name2id(m, mjOBJ_JOINT, "shoulder"); // link0 to link1
   int joint2_id = mj_name2id(m, mjOBJ_JOINT, "elbow");    // link1 to link2
@@ -160,6 +163,9 @@ int main(int argc, const char** argv) {
     ee_pos_in_body2[2]
   );
 
+  std::vector<mjtNum> jacp(3 * m->nv);
+
+  // ====================================================================
   // init GLFW
   if (!glfwInit()) {
     mju_error("Could not initialize GLFW");
@@ -215,6 +221,9 @@ int main(int argc, const char** argv) {
     // process pending GUI events, call GLFW callbacks
     glfwPollEvents();
 
+
+    // ====================================================================
+    // =========================== FK Validation ===========================
     mj_forward(m, d); // 消除mj_step导致的d->qxx[]步调不一致问题
     // mj_step干的是先算derived data (如kinematics)，随后积分更新 非-derived-data q为q_new
     // 导致后面调用derived-data时候调用的是old frame中的q_new值索引
@@ -225,15 +234,44 @@ int main(int argc, const char** argv) {
     double theta_2 = d->qpos[joint2_qpos_addr];
     double x_ee_fk = link1_len * std::cos(theta_1) + link2_len * std::cos(theta_1 + theta_2);
     double y_ee_fk = link1_len * std::sin(theta_1) + link2_len * std::sin(theta_1 + theta_2);
-    std::cout << "FK End-effector position, x: " << x_ee_fk << ", y: " << y_ee_fk << std::endl;
 
     // Compare with World Frame MuJoCo value
     double x_ee = d->site_xpos[3 * end_effector_id + 0];
     double y_ee = d->site_xpos[3 * end_effector_id + 1];
-    std::cout << "World End-effector position, x: " << x_ee << ", y: " << y_ee << std::endl;
+
+    // std::cout << "FK End-effector position, x: " << x_ee_fk << ", y: " << y_ee_fk << std::endl;
+    // std::cout << "World End-effector position, x: " << x_ee << ", y: " << y_ee << std::endl;
 
     if (std::abs(x_ee - x_ee_fk) > 1e-7 || std::abs(y_ee - y_ee_fk) > 1e-7) {
-      std::cout << "Difference!!!" << "e_x: " << x_ee - x_ee_fk << ", e_y: " << y_ee - y_ee_fk;
+      std::cout << "Difference!!!" << "e_x: " << x_ee - x_ee_fk << ", e_y: " << y_ee - y_ee_fk << std::endl;
+    }
+
+    // ====================================================================
+    // ======================== Jacobian Validation ========================
+    // Closed-form Jacobian
+    double j11 = -link1_len * std::sin(theta_1) - link2_len * std::sin(theta_1 + theta_2);
+    double j12 = - link2_len * std::sin(theta_1 + theta_2);
+    double j21 = link1_len * std::cos(theta_1) + link2_len * std::cos(theta_1 + theta_2);
+    double j22 = link2_len * std::cos(theta_1 + theta_2);
+    Eigen::MatrixXd jacobian(2,2);
+    jacobian(0, 0) = j11;
+    jacobian(0, 1) = j12;
+    jacobian(1, 0) = j21;
+    jacobian(1, 1) = j22;
+
+    // World Frame MuJoCo Jacobian
+    Eigen::MatrixXd jacobian_mujoco(2, 2);
+    mj_jacSite(m, d, jacp.data(), nullptr, end_effector_id);
+    jacobian_mujoco(0, 0) = jacp[0 * m->nv + 0];
+    jacobian_mujoco(0, 1) = jacp[0 * m->nv + 1];
+    jacobian_mujoco(1, 0) = jacp[1 * m->nv + 0];
+    jacobian_mujoco(1, 1) = jacp[1 * m->nv + 1];
+
+    std::cout << "Closed-form Jacobian:\n" << jacobian << "\n";
+    std::cout << "MuJoCo Jacobian:\n" << jacobian_mujoco << "\n";
+
+    if ((jacobian - jacobian_mujoco).cwiseAbs().maxCoeff() > 1e-6){
+      std::cout << "Jacobian error:\n" << jacobian - jacobian_mujoco << "\n";
     }
   }
 

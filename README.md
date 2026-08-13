@@ -48,10 +48,13 @@ Validation: Compare the analytical FK result with MuJoCo `site_xpos`.
     - Read the MuJoCo-computed world-frame end-effector position from `d->site_xpos`.
 
 #### 1.2.2 Jacobian
-**中文为TODO**
-- 手推jacobian求偏导
-- 算EE Velocity
-- 和 MuJoCo 的 Jacobian/velocity reference 做 numerical comparison。
+Validation: Compare analytical with MuJoCo.
+
+- Analytical Jacobian
+    - Take partial derivitave manually for the end-effector's position and store in a `Eigen::Matrix2d`.
+- MuJoCo reference
+    - Use API function `mj_jacSite(m, d, mjtNum* jacp, mjtNum* jacr, site_id)` to calculate jacobian directly. 
+    - Before previous step, create a storage area (here we use a vector whose size is `3 * n->nv`) to store `jacp` (position jacobian), then pass its pointer to `mj_jacSite`.
 
 #### 1.2.3 Minimal dynamics validation
 
