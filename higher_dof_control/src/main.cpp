@@ -20,12 +20,15 @@
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
 
+#include "fr3_mujoco.hpp"
+
 // MuJoCo data structures
 mjModel* m = NULL;                  // MuJoCo model
 mjData* d = NULL;                   // MuJoCo data
 mjvCamera cam;                      // abstract camera
 mjvOption opt;                      // visualization options
 mjvScene scn;                       // abstract scene
+mjvFigure fig;
 mjrContext con;                     // custom GPU context
 
 // mouse interaction
@@ -35,6 +38,7 @@ bool button_right =  false;
 double lastx = 0;
 double lasty = 0;
 
+bool simulation_running = true;
 
 // keyboard callback
 void keyboard(GLFWwindow* window, int key, int scancode, int act, int mods) {
@@ -42,6 +46,15 @@ void keyboard(GLFWwindow* window, int key, int scancode, int act, int mods) {
   if (act==GLFW_PRESS && key==GLFW_KEY_BACKSPACE) {
     mj_resetData(m, d);
     mj_forward(m, d);
+  }
+
+  if (key == GLFW_KEY_ENTER) {
+    simulation_running = false;
+  }
+
+  // Esc: quit the whole application
+  if (key == GLFW_KEY_ESCAPE) {
+      glfwSetWindowShouldClose(window, GLFW_TRUE);
   }
 }
 
@@ -101,11 +114,12 @@ void scroll(GLFWwindow* window, double xoffset, double yoffset) {
 }
 
 
-// main function
+// ====================================================================
+// =========================== main function ===========================
 int main(int argc, const char** argv) {
   // ======================= Model & Data ===================
   char error[1000];
-  m = mj_loadXML("models/franka_fr3/scene.xml", nullptr, error, 1000);
+  m = mj_loadXML("models/franka_fr3/scene_torque.xml", nullptr, error, 1000);
   if (!m) {
       std::cerr << "Failed to load model: " << error << std::endl;
       return EXIT_FAILURE;
@@ -113,6 +127,12 @@ int main(int argc, const char** argv) {
 
   // make data
   d = mj_makeData(m);
+
+  Fr3Mujoco robot(m, d);
+  Fr3Mujoco::JointVector kp, kd;
+  kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
+  kd << 450, 450, 350, 350, 200, 200, 200;
+  Fr3Mujoco::JointVector qvel_ref = Fr3Mujoco::JointVector::Zero();
 
   // init GLFW
   if (!glfwInit()) {
@@ -132,6 +152,7 @@ int main(int argc, const char** argv) {
   mjv_defaultOption(&opt);
   mjv_defaultScene(&scn);
   mjr_defaultContext(&con);
+  mjv_defaultFigure(&fig);
 
   // create scene and context
   mjv_makeScene(m, &scn, 2000);
@@ -143,16 +164,64 @@ int main(int argc, const char** argv) {
   glfwSetMouseButtonCallback(window, mouse_button);
   glfwSetScrollCallback(window, scroll);
 
+  // Initialize figure object
+  mju_strncpy(fig.title, "Joint Positions", sizeof(fig.title));
+  mju_strncpy(fig.xlabel, "Time [s]", sizeof(fig.xlabel));
+  for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+    std::string joint_name = "q" + std::to_string(i + 1);
+    mju_strncpy(fig.linename[i], joint_name.c_str(), sizeof(fig.linename[i]));
+  }
+  fig.flg_legend = 1;
+  fig.flg_ticklabel[0] = 1; // scale
+  fig.flg_ticklabel[1] = 1;
+  fig.gridsize[0] = 5; // grid
+  int plot_point = 0;
+  mju_strncpy(fig.xformat, "%.2f", sizeof(fig.xformat)); // x-y format
+  mju_strncpy(fig.yformat, "%.3f", sizeof(fig.yformat));
+  fig.flg_symmetric = 0;
+
+  // Fr3Mujoco::JointVector q_home= robot.q();
+  Fr3Mujoco::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853);
+  std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
+
+  // Set initial position as home position
+  robot.setPosition(q_home);
+  
+  // ====================================================================
+  // =========================== main loop ===========================
   // run main loop, target real-time simulation and 60 fps rendering
-  while (!glfwWindowShouldClose(window)) {
+  while (!glfwWindowShouldClose(window) && simulation_running) {
     // advance interactive simulation for 1/60 sec
     //  Assuming MuJoCo can simulate faster than real-time, which it usually can,
     //  this loop will finish on time for the next frame to be rendered at 60 fps.
     //  Otherwise add a cpu timer and exit this loop when it is time to render.
     mjtNum simstart = d->time;
+    // ====================================================================
     while (d->time - simstart < 1.0/60.0) {
-      mj_step(m, d);
+      mj_step1(m, d);
+
+      Fr3Mujoco::JointVector q_curr = robot.q();
+      Fr3Mujoco::JointVector q_bias_compensation = robot.biasCompensation();
+
+      // TODO Change to last xx points before shut down
+      if (plot_point < mjMAXLINEPNT){
+        for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+            fig.linedata[i][2 * plot_point] = d->time;
+            fig.linedata[i][2 * plot_point + 1] = q_curr(i);
+          }
+        plot_point ++;
+      }
+      
+      Fr3Mujoco::JointVector torque = kp.cwiseProduct(q_home - q_curr)
+                                      + kd.cwiseProduct(qvel_ref - robot.dq())
+                                      + robot.biasCompensation();
+      robot.setTorque(torque);
+      // std::cout << torque.transpose() << '\n';
+
+      mj_step2(m, d);
     }
+    // std::cout << (q_home - robot.q()).transpose() << '\n';
+    // std::cout << robot.biasCompensation().transpose() << '\n';
 
     // get framebuffer viewport
     mjrRect viewport = {0, 0, 0, 0};
@@ -166,6 +235,24 @@ int main(int argc, const char** argv) {
     glfwSwapBuffers(window);
 
     // process pending GUI events, call GLFW callbacks
+    glfwPollEvents();
+  }
+
+  glfwSetWindowSize(window, 1000, 650);
+  glfwSetWindowTitle(window, "FR3 Joint Positions");
+  // get analytical windows viewport
+  for (int i = 0; i < Fr3Mujoco::kDof; ++i) {
+    fig.linepnt[i] = plot_point;
+  }
+
+  // ====================================================================
+  // =========================== plot loop ===========================
+  while (!glfwWindowShouldClose(window)){
+    mjrRect plot_viewport = {0, 0, 0, 0};
+    glfwGetFramebufferSize(window, &plot_viewport.width, &plot_viewport.height);
+    mjr_figure(plot_viewport, &fig, &con);
+
+    glfwSwapBuffers(window);
     glfwPollEvents();
   }
 

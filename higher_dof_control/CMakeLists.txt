@@ -11,7 +11,7 @@ find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
 add_executable(fr3_control
     src/main.cpp
-    src/fr3_interface.cpp
+    src/fr3_mujoco.cpp
 )
 
 target_link_libraries(fr3_control
