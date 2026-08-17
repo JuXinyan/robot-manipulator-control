@@ -128,6 +128,7 @@ int main(int argc, const char** argv) {
   // make data
   d = mj_makeData(m);
 
+  // Robot Preparations
   Fr3Mujoco robot(m, d);
   Fr3Mujoco::JointVector kp, kd;
   kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
@@ -186,7 +187,68 @@ int main(int argc, const char** argv) {
 
   // Set initial position as home position
   robot.setPosition(q_home);
-  
+
+  // TODO: (delete after done) Test FK
+  Eigen::Matrix4d T_fk = robot.forwardKinematics(q_home);
+  std::cout << "FK ee position:\n"
+        << T_fk.block<3, 1>(0, 3) << '\n';
+
+  mj_forward(m, d);
+  Eigen::Vector3d eePos = robot.eePosition();
+  std::cout << "MuJoCo ee position:\n"
+      << eePos << '\n';
+
+  // TODO: (delete after done) Test Position Jacobian
+Fr3Mujoco::CartesianJacobian cartesian_jacob =
+    robot.cartesianJacobian(q_home);
+
+std::cout << "Computed Cartesian Jacobian:\n"
+          << cartesian_jacob << '\n';
+
+  // MuJoCo Cartesian Jacobian
+  mj_forward(m, d);
+
+  int end_effector_id =
+      mj_name2id(m, mjOBJ_SITE, "attachment_site");
+
+  if (end_effector_id == -1) {
+      throw std::runtime_error("Can't find attachment_site for Jacobian test!");
+  }
+
+  std::vector<mjtNum> jacp(3 * m->nv);
+  std::vector<mjtNum> jacr(3 * m->nv);
+
+  mj_jacSite(
+      m,
+      d,
+      jacp.data(),
+      jacr.data(),
+      end_effector_id
+  );
+
+  using MuJoCoJacobianBlock =
+      Eigen::Matrix<
+          mjtNum,
+          3,
+          Eigen::Dynamic,
+          Eigen::RowMajor
+      >;
+
+  Eigen::Map<const MuJoCoJacobianBlock>
+      mujoco_jacp(jacp.data(), 3, m->nv);
+
+  Eigen::Map<const MuJoCoJacobianBlock>
+      mujoco_jacr(jacr.data(), 3, m->nv);
+
+  Eigen::Matrix<mjtNum, 6, Eigen::Dynamic>
+      mujoco_cartesian_jacobian(6, m->nv);
+
+  mujoco_cartesian_jacobian.topRows<3>() = mujoco_jacr;
+  mujoco_cartesian_jacobian.bottomRows<3>() = mujoco_jacp;
+
+  std::cout << "MuJoCo Cartesian Jacobian:\n"
+            << mujoco_cartesian_jacobian << '\n';
+
   // ====================================================================
   // =========================== main loop ===========================
   // run main loop, target real-time simulation and 60 fps rendering
