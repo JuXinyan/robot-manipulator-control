@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <filesystem>
+#include <fstream>
 
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
@@ -38,11 +40,11 @@ mjrContext con;                     // custom GPU context
 
 // trajectory parameters
 double deg_to_rad = std::numbers::pi / 180.0;
-double omega = 72.0 / 180.0 * std::numbers::pi;
-Eigen::Vector2d ellipseAxesLength(0.3, 0.1);
+double omega = 30.0 / 180.0 * std::numbers::pi;
+Eigen::Vector2d ellipseAxesLength(0.05, 0.01);
 
 // Control parameters
-Eigen::Vector3d kp(300, 300, 300), kd(100, 100, 100);
+Eigen::Vector3d kp(4000, 4000, 4000), kd(500, 500, 500);
 
 // mouse interaction
 bool button_left = false;
@@ -188,6 +190,12 @@ void drawTrajectory(
 // ====================================================================
 // =========================== main function ===========================
 int main(int argc, const char** argv) {
+  // ======================= Prepare SL ===================
+  std::filesystem::path log_path = std::filesystem::path(PROJECT_ROOT) / "logs" / "data.csv";
+
+  std::ofstream file(log_path);
+  file << "time,desired_x,desired_y,desired_z,actual_x,actual_y,actual_z\n";
+
   // ======================= Model & Data ===================
   char error[1000];
   m = mj_loadXML("models/franka_fr3/scene_torque.xml", nullptr, error, 1000);
@@ -282,6 +290,13 @@ int main(int argc, const char** argv) {
             desired_position, desired_velocity, current_position, current_velocity, position_jacobian) 
           + robot.biasCompensation()
       );
+      file << d->time << "," 
+           << desired_position(0) << "," 
+           << desired_position(1) << "," 
+           << desired_position(2) << "," 
+           << current_position(0) << "," 
+           << current_position(1) << "," 
+           << current_position(2) << "\n";
       // std::cout << (desired_position - current_position) << '\n';
       // std::cout << torque.transpose() << '\n';
 

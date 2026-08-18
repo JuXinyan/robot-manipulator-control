@@ -28,3 +28,7 @@ target_include_directories(fr3_control
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
+
+target_compile_definitions(fr3_control PRIVATE
+    PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+)

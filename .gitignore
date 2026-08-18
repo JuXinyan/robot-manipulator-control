@@ -68,6 +68,10 @@ vcpkg_installed/
 Testing/
 .cache/
 
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+
 # add
 cmake-build-*/
 .vscode/
