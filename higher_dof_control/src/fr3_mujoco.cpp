@@ -1,9 +1,12 @@
-#include "fr3_mujoco.hpp"
 #include <iostream>
 #include <stdexcept>
 #include <string>
 #include <array>
 #include <unsupported/Eigen/MatrixFunctions>
+
+#include "fr3_mujoco.hpp"
+
+namespace fr3{
 
 Fr3Mujoco::Fr3Mujoco(const mjModel* model, mjData* data)
     : model_(model),
@@ -86,7 +89,7 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
 }
 
 // Get pos
-Fr3Mujoco::JointVector Fr3Mujoco::q() const{
+JointVector Fr3Mujoco::q() const{
     JointVector q;
     for (int i = 0; i < kDof; i ++){
         q(i) = data_->qpos[qpos_adr_[i]];
@@ -95,7 +98,7 @@ Fr3Mujoco::JointVector Fr3Mujoco::q() const{
 }
 
 // Get vel
-Fr3Mujoco::JointVector Fr3Mujoco::dq() const{
+JointVector Fr3Mujoco::dq() const{
     JointVector dq;
     for (int i = 0; i < kDof; i ++){
         dq(i) = data_->qvel[dof_adr_[i]];
@@ -104,8 +107,8 @@ Fr3Mujoco::JointVector Fr3Mujoco::dq() const{
 }
 
 // Get bias torque compensation
-Fr3Mujoco::JointVector Fr3Mujoco::biasCompensation() const{
-    Fr3Mujoco::JointVector torque;
+JointVector Fr3Mujoco::biasCompensation() const{
+    JointVector torque;
     for (int i = 0; i < kDof; i ++){
         torque(i) = data_->qfrc_bias[dof_adr_[i]];
     }
@@ -215,8 +218,8 @@ Fr3Mujoco::SpatialJacobian Fr3Mujoco::spaceJacobian(const JointVector& joint_pos
 }
 
 // Position Jacobian (3*kDof)
-Fr3Mujoco::Jacobian Fr3Mujoco::positionJacobian(const JointVector& joint_pos) const{
-    Jacobian position_jacobian;
+PositionJacobian Fr3Mujoco::positionJacobian(const JointVector& joint_pos) const{
+    PositionJacobian position_jacobian;
     Eigen::Vector3d ee_pos = forwardKinematics(joint_pos).block<3, 1>(0, 3);
     SpatialJacobian space_jacobian = spaceJacobian(joint_pos);
 
@@ -226,9 +229,11 @@ Fr3Mujoco::Jacobian Fr3Mujoco::positionJacobian(const JointVector& joint_pos) co
 }
 
 // Cartisian/Geometric Jacobian (6*kDof)
-Fr3Mujoco::CartesianJacobian Fr3Mujoco::cartesianJacobian(const JointVector& joint_pos) const{
+CartesianJacobian Fr3Mujoco::cartesianJacobian(const JointVector& joint_pos) const{
     CartesianJacobian cartisian_jacobian;
     cartisian_jacobian.block<3, 7>(0, 0) = spaceJacobian(joint_pos).block<3, 7>(0, 0);
     cartisian_jacobian.block<3, 7>(3, 0) = positionJacobian(joint_pos);
     return cartisian_jacobian;
 }
+
+}// fr3 namespace

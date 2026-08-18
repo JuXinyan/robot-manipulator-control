@@ -3,13 +3,13 @@
 #include <Eigen/Dense>
 #include <array>
 
+#include "fr3_types.hpp"
+
+namespace fr3{
+
 class Fr3Mujoco{
 public:
-    static constexpr int kDof = 7;
-    using JointVector = Eigen::Matrix<double, kDof, 1>;
     using SpatialJacobian = Eigen::Matrix<double, 6, kDof>;
-    using CartesianJacobian = Eigen::Matrix<double, 6, kDof>;
-    using Jacobian = Eigen::Matrix<double, 3, kDof>;
 
     Fr3Mujoco(const mjModel* model, mjData* data);
 
@@ -29,7 +29,7 @@ public:
     Eigen::Matrix4d forwardKinematics(const JointVector& joint_pos) const;
     // Jacobian
     SpatialJacobian spaceJacobian(const JointVector& joint_pos) const; // 6*kDof
-    Jacobian positionJacobian(const JointVector& joint_pos) const; // 3*kDof
+    PositionJacobian positionJacobian(const JointVector& joint_pos) const; // 3*kDof
     CartesianJacobian cartesianJacobian(const JointVector& joint_pos) const; // 6*kDof
 
 private:
@@ -68,3 +68,5 @@ private:
     ScrewAxes buildScrewAxes() const;
 
 };
+
+}// fr3 namespace

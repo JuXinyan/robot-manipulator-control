@@ -10,9 +10,11 @@ find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
 add_executable(fr3_control
-    # src/main.cpp
-    src/kinematics_test.cpp
+    src/main.cpp
+    # src/kinematics_test.cpp
     src/fr3_mujoco.cpp
+    src/cartesian_trajectory.cpp
+    src/cartesian_controller.cpp
 )
 
 target_link_libraries(fr3_control
