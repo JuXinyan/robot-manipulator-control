@@ -114,15 +114,21 @@ Fr3Mujoco::JointVector Fr3Mujoco::biasCompensation() const{
 
 // Get ee-pos
 Eigen::Vector3d Fr3Mujoco::eePosition() const{
-    Eigen::Vector3d ee_pos;
-    ee_pos(0) = data_->site_xpos[3 * ee_site_id_ + 0];
-    ee_pos(1) = data_->site_xpos[3 * ee_site_id_ + 1];
-    ee_pos(2) = data_->site_xpos[3 * ee_site_id_ + 2];
-
+    const mjtNum* ee_position_ptr = data_->site_xpos + 3 * ee_site_id_;
+    Eigen::Map<const Eigen::Vector3d> ee_pos(ee_position_ptr);
+    
     return ee_pos;
 }
 
-// Get zero configuration
+// Get ee-orientation
+Eigen::Matrix3d Fr3Mujoco::eeOrientation()const{
+    const mjtNum* ee_orientation_ptr = data_->site_xmat + 9 * ee_site_id_;
+    Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> ee_orient(ee_orientation_ptr);
+
+    return ee_orient;
+}
+
+// Compute zero configuration
 Fr3Mujoco::ZeroConfiguration Fr3Mujoco::buildZeroConfiguration() const{
     ZeroConfiguration zeroConfigResult;
     Eigen::Matrix4d T_cumulative = Eigen::Matrix4d::Identity();
@@ -149,7 +155,7 @@ Fr3Mujoco::ZeroConfiguration Fr3Mujoco::buildZeroConfiguration() const{
     return zeroConfigResult;
 }
 
-// Get screw-axes
+// Compute screw-axes
 Fr3Mujoco::ScrewAxes Fr3Mujoco::buildScrewAxes() const{
     ScrewAxes screwAxes;
 

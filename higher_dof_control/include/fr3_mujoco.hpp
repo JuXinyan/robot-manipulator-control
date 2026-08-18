@@ -17,7 +17,9 @@ public:
     JointVector q() const;
     JointVector dq() const;
     JointVector biasCompensation() const;
+    // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
+    Eigen::Matrix3d eeOrientation()const;
 
     // Sets
     void setTorque(const JointVector& joint_torque);
@@ -30,11 +32,6 @@ public:
     Jacobian positionJacobian(const JointVector& joint_pos) const; // 3*kDof
     CartesianJacobian cartesianJacobian(const JointVector& joint_pos) const; // 6*kDof
 
-    // TODO ee orientation
-
-    // TODO: change to private
-    int ee_site_id_;
-
 private:
     using ScrewAxis = Eigen::Matrix<double, 6, 1>;
     using ScrewAxes = std::array<ScrewAxis, kDof>;
@@ -44,6 +41,7 @@ private:
 
     std::array<int, kDof> joint_ids_;
     std::array<int, kDof> actuator_ids_;
+    int ee_site_id_;
     std::array<int, kDof> qpos_adr_;
     std::array<int, kDof> dof_adr_;
     
