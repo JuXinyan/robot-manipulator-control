@@ -3,7 +3,7 @@
 #include <Eigen/Dense>
 #include <array>
 
-#include "fr3_types.hpp"
+#include "fr3/fr3_types.hpp"
 
 namespace fr3{
 

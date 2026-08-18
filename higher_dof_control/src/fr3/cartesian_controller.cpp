@@ -1,4 +1,4 @@
-#include "cartesian_controller.hpp"
+#include "fr3/cartesian_controller.hpp"
 
 namespace fr3{
 // TODO Change to CartesianController after adding orientation

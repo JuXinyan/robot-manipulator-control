@@ -30,20 +30,37 @@ robot-manipulator-control/
 │   └── CMakeLists.txt
 │
 └── higher_dof_control/        # TODO: under development
+    ├── app/
+    │   └── main.cpp
+    │
+    ├── include/
+    │   ├── fr3/
+    │   │   ├── cartesian_controller.hpp
+    │   │   ├── fr3_mujoco.hpp
+    │   │   └── fr3_types.hpp
+    │   └── ellipse_trajectory.hpp
+    │
+    ├── src/
+    │   ├── fr3/
+    │   │   ├── cartesian_controller.cpp
+    │   │   └── fr3_mujoco.cpp
+    │   └── ellipse_trajectory.cpp
+    │
+    ├── tests/
+    │   └── kinematics_test.cpp
+    │
     ├── models/
     │   └── franka_fr3/
     │       ├── assets/
     │       ├── fr3.xml
+    │       ├── fr3_torque.xml
     │       ├── scene.xml
+    │       ├── scene_torque.xml
     │       ├── README.md
+    │       ├── CHANGELOG.md
     │       └── LICENSE
-    ├── include/
-    │   └── fr3_interface.hpp
-    ├── src/
-    │   ├── main.cpp
-    │   └── fr3_interface.cpp
+    │
     └── CMakeLists.txt
-```
 
 ## 1. Two-DOF Robot Arm Validation and Simple Control
 This 2-DOF model is used as a compact C++/MuJoCo learning and validation sandbox. 

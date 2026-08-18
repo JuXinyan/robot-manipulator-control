@@ -19,13 +19,8 @@
 
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
-#include <Eigen/Geometry>
-#include <numbers>
 
-#include "fr3_types.hpp"
-#include "fr3_mujoco.hpp"
-#include "cartesian_controller.hpp"
-#include "cartesian_trajectory.hpp"
+#include "fr3/fr3_mujoco.hpp"
 
 // MuJoCo data structures
 mjModel* m = NULL;                  // MuJoCo model
@@ -35,14 +30,6 @@ mjvOption opt;                      // visualization options
 mjvScene scn;                       // abstract scene
 mjvFigure fig;
 mjrContext con;                     // custom GPU context
-
-// trajectory parameters
-double deg_to_rad = std::numbers::pi / 180.0;
-double omega = 72.0 / 180.0 * std::numbers::pi;
-Eigen::Vector2d ellipseAxesLength(0.3, 0.1);
-
-// Control parameters
-Eigen::Vector3d kp(300, 300, 300), kd(100, 100, 100);
 
 // mouse interaction
 bool button_left = false;
@@ -127,70 +114,6 @@ void scroll(GLFWwindow* window, double xoffset, double yoffset) {
 }
 
 
-// Draw control reference trajectory
-void drawTrajectory(
-    mjvScene* scene,
-    const EllipseTrajectory& trajectory)
-{
-    const int numSegments = 100;
-    const double period = trajectory.period();
-
-    for (int i = 0; i < numSegments; ++i) {
-        const double t1 =
-            period * static_cast<double>(i) / numSegments;
-
-        const double t2 =
-            period * static_cast<double>(i + 1) / numSegments;
-
-        const auto point1 = trajectory.sample(t1);
-        const auto point2 = trajectory.sample(t2);
-
-        mjtNum from[3] = {
-            point1.position(0),
-            point1.position(1),
-            point1.position(2)
-        };
-
-        mjtNum to[3] = {
-            point2.position(0),
-            point2.position(1),
-            point2.position(2)
-        };
-
-        if (scene->ngeom >= scene->maxgeom) {
-            break;
-        }
-
-        mjvGeom* geom = &scene->geoms[scene->ngeom];
-
-        float rgba[4] = {
-            0.2f,
-            0.8f,
-            0.2f,
-            1.0f
-        };
-
-        mjv_initGeom(
-            geom,
-            mjGEOM_LINE,
-            nullptr,
-            nullptr,
-            nullptr,
-            rgba
-        );
-
-        mjv_connector(
-            geom,
-            mjGEOM_LINE,
-            1.0,
-            from,
-            to
-        );
-
-        scene->ngeom++;
-    }
-}
-
 // ====================================================================
 // =========================== main function ===========================
 int main(int argc, const char** argv) {
@@ -205,32 +128,12 @@ int main(int argc, const char** argv) {
   // make data
   d = mj_makeData(m);
 
-  // ====================== Robot Preparations ======================
-  fr3::Fr3Mujoco robot(m, d);
-  // fr3::JointVector kp, kd;
-  // kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
-  // kd << 450, 450, 350, 350, 200, 200, 200;
-  Eigen::Matrix3d kp_cartesian = kp.asDiagonal();
-  Eigen::Matrix3d kd_cartesian = kd.asDiagonal();
-  fr3::JointVector qvel_ref = fr3::JointVector::Zero();
-
-  // Set home position as current position
-  fr3::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853);
-  robot.setPosition(q_home);
-  // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
-
-  fr3::CartesianPositionController controller(kp_cartesian, kd_cartesian);
-
-  // ====================== Set trajectory ======================
-  Eigen::AngleAxisd rot_x(15.0 * deg_to_rad, Eigen::Vector3d::UnitX());
-  Eigen::AngleAxisd rot_y(20.0 * deg_to_rad, Eigen::Vector3d::UnitY());
-  Eigen::Matrix3d offsetOrientation = (rot_x * rot_y).toRotationMatrix();
-
-  Eigen::Vector3d ellipseCenter = robot.forwardKinematics(q_home).block<3, 1>(0, 3);
-  Eigen::Matrix3d anchorOrientation = robot.forwardKinematics(q_home).block<3, 3>(0, 0);
-  Eigen::Matrix3d ellipseOrientation = anchorOrientation * offsetOrientation;
-
-  EllipseTrajectory traj_ref(omega, ellipseAxesLength, ellipseOrientation, ellipseCenter);
+  // Robot Preparations
+  Fr3Mujoco robot(m, d);
+  Fr3Mujoco::JointVector kp, kd;
+  kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
+  kd << 450, 450, 350, 350, 200, 200, 200;
+  Fr3Mujoco::JointVector qvel_ref = Fr3Mujoco::JointVector::Zero();
 
   // init GLFW
   if (!glfwInit()) {
@@ -263,21 +166,12 @@ int main(int argc, const char** argv) {
   glfwSetScrollCallback(window, scroll);
 
   // Initialize figure object
-  // mju_strncpy(fig.title, "Joint Positions", sizeof(fig.title));
-  // mju_strncpy(fig.xlabel, "Time [s]", sizeof(fig.xlabel));
-  // for (int i = 0; i < fr3::kDof; ++ i){
-  //   std::string joint_name = "q" + std::to_string(i + 1);
-  //   mju_strncpy(fig.linename[i], joint_name.c_str(), sizeof(fig.linename[i]));
-  // }
-  mju_strncpy(fig.title, "Cartesian Position Tracking", sizeof(fig.title));
+  mju_strncpy(fig.title, "Joint Positions", sizeof(fig.title));
   mju_strncpy(fig.xlabel, "Time [s]", sizeof(fig.xlabel));
-
-  mju_strncpy(fig.linename[0], "x desired", sizeof(fig.linename[0]));
-  mju_strncpy(fig.linename[1], "x actual",  sizeof(fig.linename[1]));
-  mju_strncpy(fig.linename[2], "y desired", sizeof(fig.linename[2]));
-  mju_strncpy(fig.linename[3], "y actual",  sizeof(fig.linename[3]));
-  mju_strncpy(fig.linename[4], "z desired", sizeof(fig.linename[4]));
-  mju_strncpy(fig.linename[5], "z actual",  sizeof(fig.linename[5]));
+  for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+    std::string joint_name = "q" + std::to_string(i + 1);
+    mju_strncpy(fig.linename[i], joint_name.c_str(), sizeof(fig.linename[i]));
+  }
   fig.flg_legend = 1;
   fig.flg_ticklabel[0] = 1; // scale
   fig.flg_ticklabel[1] = 1;
@@ -286,6 +180,86 @@ int main(int argc, const char** argv) {
   mju_strncpy(fig.xformat, "%.2f", sizeof(fig.xformat)); // x-y format
   mju_strncpy(fig.yformat, "%.3f", sizeof(fig.yformat));
   fig.flg_symmetric = 0;
+
+  // Fr3Mujoco::JointVector q_home= robot.q();
+  Fr3Mujoco::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853);
+  // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
+
+  // Set initial position as home position
+  robot.setPosition(q_home);
+
+  // ====================================================================
+  // Test FK
+  Eigen::Matrix4d T_fk = robot.forwardKinematics(q_home);
+  // std::cout << "FK ee position:\n"
+  //       << T_fk.block<3, 1>(0, 3) << '\n';
+
+  mj_forward(m, d);
+  Eigen::Vector3d eePos = robot.eePosition();
+  Eigen::Matrix3d eeOrient = robot.eeOrientation();
+  // std::cout << "MuJoCo ee position:\n"
+  //     << eePos << '\n';
+  std::cout << "FK position max error: "
+            << (T_fk.block<3, 1>(0, 3) - eePos).cwiseAbs().maxCoeff()
+            << '\n'
+            << "FK orientation max error: "
+            << (T_fk.block<3, 3>(0, 0) - eeOrient).cwiseAbs().maxCoeff()
+            << '\n';
+
+  // ====================================================================
+  // Test Position Jacobian
+  Fr3Mujoco::CartesianJacobian cartesian_jacob =
+    robot.cartesianJacobian(q_home);
+
+// std::cout << "Computed Cartesian Jacobian:\n"
+//           << cartesian_jacob << '\n';
+
+  // MuJoCo Cartesian Jacobian
+  mj_forward(m, d);
+
+  int end_effector_id =
+      mj_name2id(m, mjOBJ_SITE, "attachment_site");
+
+  if (end_effector_id == -1) {
+      throw std::runtime_error("Can't find attachment_site.");
+  }
+
+  std::vector<mjtNum> jacp(3 * m->nv);
+  std::vector<mjtNum> jacr(3 * m->nv);
+
+  mj_jacSite(
+      m,
+      d,
+      jacp.data(),
+      jacr.data(),
+      end_effector_id
+  );
+
+  using MuJoCoJacobianBlock =
+      Eigen::Matrix<
+          mjtNum,
+          3,
+          Eigen::Dynamic,
+          Eigen::RowMajor
+      >;
+
+  Eigen::Map<const MuJoCoJacobianBlock>
+      mujoco_jacp(jacp.data(), 3, m->nv);
+
+  Eigen::Map<const MuJoCoJacobianBlock>
+      mujoco_jacr(jacr.data(), 3, m->nv);
+
+  Eigen::Matrix<mjtNum, 6, Eigen::Dynamic>
+      mujoco_cartesian_jacobian(6, m->nv);
+
+  mujoco_cartesian_jacobian.topRows<3>() = mujoco_jacr;
+  mujoco_cartesian_jacobian.bottomRows<3>() = mujoco_jacp;
+
+  // std::cout << "MuJoCo Cartesian Jacobian:\n"
+  //           << mujoco_cartesian_jacobian << '\n';
+  std::cout << "Cartesian Jacobian max error: "
+          << (cartesian_jacob - mujoco_cartesian_jacobian).cwiseAbs().maxCoeff()
+          << '\n';
 
   // ====================================================================
   // =========================== main loop ===========================
@@ -300,50 +274,27 @@ int main(int argc, const char** argv) {
     while (d->time - simstart < 1.0/60.0) {
       mj_step1(m, d);
 
-      fr3::JointVector q_curr = robot.q();
-      fr3::JointVector q_bias_compensation = robot.biasCompensation();
+      Fr3Mujoco::JointVector q_curr = robot.q();
+      Fr3Mujoco::JointVector q_bias_compensation = robot.biasCompensation();
 
-      Eigen::Vector3d desired_position = traj_ref.sample(d->time).position;
-      Eigen::Vector3d desired_velocity = traj_ref.sample(d->time).velocity;
-      Eigen::Vector3d current_position = robot.forwardKinematics(q_curr).block<3, 1>(0, 3);
-      fr3::PositionJacobian position_jacobian = robot.positionJacobian(q_curr);
-      Eigen::Vector3d current_velocity = position_jacobian * robot.dq();
-      robot.setTorque(
-          controller.computeTaskTorque(
-            desired_position, desired_velocity, current_position, current_velocity, position_jacobian) 
-          + robot.biasCompensation()
-      );
-      // std::cout << (desired_position - current_position) << '\n';
-      // std::cout << torque.transpose() << '\n';
-
-      // TODO: Change to last xx points before shut down
-      // if (plot_point < mjMAXLINEPNT){
-      //   for (int i = 0; i < fr3::kDof; ++ i){
-      //       fig.linedata[i][2 * plot_point] = d->time;
-      //       fig.linedata[i][2 * plot_point + 1] = q_curr(i);
-      //     }
-      //   plot_point ++;
-      // }
-      if (plot_point < mjMAXLINEPNT) {
-          for (int axis = 0; axis < 3; ++axis) {
-
-              const int desired_line = 2 * axis;
-              const int actual_line  = 2 * axis + 1;
-
-              fig.linedata[desired_line][2 * plot_point] = d->time;
-              fig.linedata[desired_line][2 * plot_point + 1] =
-                  desired_position(axis);
-
-              fig.linedata[actual_line][2 * plot_point] = d->time;
-              fig.linedata[actual_line][2 * plot_point + 1] =
-                  current_position(axis);
+      // TODO Change to last xx points before shut down
+      if (plot_point < mjMAXLINEPNT){
+        for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+            fig.linedata[i][2 * plot_point] = d->time;
+            fig.linedata[i][2 * plot_point + 1] = q_curr(i);
           }
-
-          plot_point++;
+        plot_point ++;
       }
+      
+      Fr3Mujoco::JointVector torque = kp.cwiseProduct(q_home - q_curr)
+                                      + kd.cwiseProduct(qvel_ref - robot.dq())
+                                      + robot.biasCompensation();
+      robot.setTorque(torque);
+      // std::cout << torque.transpose() << '\n';
 
       mj_step2(m, d);
     }
+    // std::cout << (q_home - robot.q()).transpose() << '\n';
     // std::cout << robot.biasCompensation().transpose() << '\n';
 
     // get framebuffer viewport
@@ -352,7 +303,6 @@ int main(int argc, const char** argv) {
 
     // update scene and render
     mjv_updateScene(m, d, &opt, NULL, &cam, mjCAT_ALL, &scn);
-    drawTrajectory(&scn, traj_ref);
     mjr_render(viewport, &scn, &con);
 
     // swap OpenGL buffers (blocking call due to v-sync)
@@ -365,10 +315,7 @@ int main(int argc, const char** argv) {
   glfwSetWindowSize(window, 1000, 650);
   glfwSetWindowTitle(window, "FR3 Joint Positions");
   // get analytical windows viewport
-  // for (int i = 0; i < fr3::kDof; ++i) {
-  //   fig.linepnt[i] = plot_point;
-  // }
-  for (int i = 0; i < 6; ++i) {
+  for (int i = 0; i < Fr3Mujoco::kDof; ++i) {
     fig.linepnt[i] = plot_point;
   }
 

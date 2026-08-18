@@ -4,7 +4,7 @@
 #include <array>
 #include <unsupported/Eigen/MatrixFunctions>
 
-#include "fr3_mujoco.hpp"
+#include "fr3/fr3_mujoco.hpp"
 
 namespace fr3{
 

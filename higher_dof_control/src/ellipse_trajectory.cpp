@@ -1,4 +1,4 @@
-#include "cartesian_trajectory.hpp"
+#include "ellipse_trajectory.hpp"
 #include <stdexcept>
 #include <cmath>
 #include <numbers>
