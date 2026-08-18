@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 project_root = Path(__file__).resolve().parent.parent
-log_path = project_root / "logs" / "data.csv"
+log_path = project_root / "logs" / "data_position.csv"
 
 data = pd.read_csv(log_path)
 

@@ -4,6 +4,7 @@
 #include <array>
 
 #include "fr3/fr3_types.hpp"
+#include "math/so3.hpp"
 
 namespace fr3{
 
@@ -59,7 +60,6 @@ private:
         const Eigen::Vector3d& position,
         const Eigen::Vector4d& quaternion
     );
-    static Eigen::Matrix3d skewSymmetricMatrix(const Eigen::Vector3d& p);
     static Eigen::Matrix4d screwToSe3(const ScrewAxis& screwAxis);
     static Eigen::Matrix<double, 6, 6> adjointMatrix(const Eigen::Matrix4d& T);
 

@@ -60,17 +60,9 @@ Eigen::Matrix4d Fr3Mujoco::poseToTransform(
     return transferMatrix;
 }
 
-Eigen::Matrix3d Fr3Mujoco::skewSymmetricMatrix(const Eigen::Vector3d& p){
-    Eigen::Matrix3d ss_matrix;
-    ss_matrix << 0, - p(2), p(1),
-                p(2), 0, - p(0),
-                - p(1), p(0), 0;
-    return ss_matrix;
-}
-
 Eigen::Matrix4d Fr3Mujoco::screwToSe3(const Fr3Mujoco::ScrewAxis& screwAxis){
     Eigen::Matrix4d se3Matrix = Eigen::Matrix4d::Zero();
-    se3Matrix.block<3, 3>(0, 0) = skewSymmetricMatrix(screwAxis.head<3>());
+    se3Matrix.block<3, 3>(0, 0) = so3::hat(screwAxis.head<3>());
     se3Matrix.block<3, 1>(0, 3) = screwAxis.tail<3>();
     return se3Matrix;
 }
@@ -83,7 +75,7 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
     Eigen::Vector3d position = T.block<3, 1>(0, 3);
 
     adjoint.block<3, 3>(0, 0) = R;
-    adjoint.block<3, 3>(3, 0) = skewSymmetricMatrix(position) * R;
+    adjoint.block<3, 3>(3, 0) = so3::hat(position) * R;
     adjoint.block<3, 3>(3, 3) = R;
     return adjoint;
 }
@@ -223,7 +215,7 @@ PositionJacobian Fr3Mujoco::positionJacobian(const JointVector& joint_pos) const
     Eigen::Vector3d ee_pos = forwardKinematics(joint_pos).block<3, 1>(0, 3);
     SpatialJacobian space_jacobian = spaceJacobian(joint_pos);
 
-    position_jacobian = space_jacobian.block<3, 7>(3, 0) - skewSymmetricMatrix(ee_pos) * space_jacobian.block<3, 7>(0, 0);
+    position_jacobian = space_jacobian.block<3, 7>(3, 0) - so3::hat(ee_pos) * space_jacobian.block<3, 7>(0, 0);
 
     return position_jacobian;
 }

@@ -23,4 +23,23 @@ private:
 
 };
 
+class CartesianOrientationController{
+public:
+    CartesianOrientationController(
+        const Eigen::Matrix3d& orientation_stiffness,
+        const Eigen::Matrix3d& orientation_damping);
+
+    JointVector computeTaskTorque(
+        const Eigen::Matrix3d& desired_orientation,
+        const Eigen::Vector3d& desired_angular_velocity,
+        const Eigen::Matrix3d& current_orientation,
+        const Eigen::Vector3d& current_angular_velocity,
+        const AngularJacobian& angular_jacobian
+    ) const;
+
+private:
+    Eigen::Matrix3d orientation_stiffness_;
+    Eigen::Matrix3d orientation_damping_;
+};
+
 }// fr3 namespace

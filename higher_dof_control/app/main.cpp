@@ -1,7 +1,7 @@
 // Copyright 2021 DeepMind Technologies Limited
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
+// you may not use this file_position except in compliance with the License.
 // You may obtain a copy of the License at
 //
 //     http://www.apache.org/licenses/LICENSE-2.0
@@ -28,6 +28,7 @@
 #include "fr3/fr3_mujoco.hpp"
 #include "fr3/cartesian_controller.hpp"
 #include "ellipse_trajectory.hpp"
+#include "math/so3.hpp"
 
 // MuJoCo data structures
 mjModel* m = NULL;                  // MuJoCo model
@@ -44,7 +45,8 @@ double omega = 30.0 / 180.0 * std::numbers::pi;
 Eigen::Vector2d ellipseAxesLength(0.05, 0.01);
 
 // Control parameters
-Eigen::Vector3d kp(4000, 4000, 4000), kd(500, 500, 500);
+Eigen::Vector3d kp_p(4000, 4000, 4000), kd_p(500, 500, 500);
+Eigen::Vector3d kp_o(1000, 1000, 1000), kd_o(50, 50, 50);
 
 // mouse interaction
 bool button_left = false;
@@ -191,10 +193,17 @@ void drawTrajectory(
 // =========================== main function ===========================
 int main(int argc, const char** argv) {
   // ======================= Prepare SL ===================
-  std::filesystem::path log_path = std::filesystem::path(PROJECT_ROOT) / "logs" / "data.csv";
-
-  std::ofstream file(log_path);
-  file << "time,desired_x,desired_y,desired_z,actual_x,actual_y,actual_z\n";
+  std::filesystem::path log_path_position = std::filesystem::path(PROJECT_ROOT) / "logs" / "data_position.csv";
+  std::filesystem::path log_path_orientation = std::filesystem::path(PROJECT_ROOT) / "logs" / "data_orientation.csv";
+  std::ofstream file_position(log_path_position);
+  std::ofstream file_orientation(log_path_orientation);
+  file_position << "time,desired_x,desired_y,desired_z,actual_x,actual_y,actual_z\n";
+  file_orientation
+      << "time,"
+      << "orientation_error_x,orientation_error_y,orientation_error_z,"
+      << "orientation_error_norm,"
+      << "desired_wx,desired_wy,desired_wz,"
+      << "actual_wx,actual_wy,actual_wz\n";
 
   // ======================= Model & Data ===================
   char error[1000];
@@ -212,16 +221,18 @@ int main(int argc, const char** argv) {
   // fr3::JointVector kp, kd;
   // kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
   // kd << 450, 450, 350, 350, 200, 200, 200;
-  Eigen::Matrix3d kp_cartesian = kp.asDiagonal();
-  Eigen::Matrix3d kd_cartesian = kd.asDiagonal();
-  fr3::JointVector qvel_ref = fr3::JointVector::Zero();
+  Eigen::Matrix3d kp_cartesian_p = kp_p.asDiagonal();
+  Eigen::Matrix3d kd_cartesian_p = kd_p.asDiagonal();
+  Eigen::Matrix3d kp_cartesian_o = kp_o.asDiagonal();
+  Eigen::Matrix3d kd_cartesian_o = kd_o.asDiagonal();
 
   // Set home position as current position
   fr3::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853);
   robot.setPosition(q_home);
   // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
 
-  fr3::CartesianPositionController controller(kp_cartesian, kd_cartesian);
+  fr3::CartesianPositionController position_controller(kp_cartesian_p, kd_cartesian_p);
+  fr3::CartesianOrientationController orientation_controller(kp_cartesian_o, kd_cartesian_o);
 
   // ====================== Set trajectory ======================
   Eigen::AngleAxisd rot_x(15.0 * deg_to_rad, Eigen::Vector3d::UnitX());
@@ -233,6 +244,9 @@ int main(int argc, const char** argv) {
   Eigen::Matrix3d ellipseOrientation = anchorOrientation * offsetOrientation;
 
   EllipseTrajectory traj_ref(omega, ellipseAxesLength, ellipseOrientation, ellipseCenter);
+
+  Eigen::Matrix3d desired_orientation = robot.forwardKinematics(q_home).block<3, 3>(0, 0);
+  Eigen::Vector3d desired_angular_velocity(0, 0, 0);
 
   // init GLFW
   if (!glfwInit()) {
@@ -278,25 +292,58 @@ int main(int argc, const char** argv) {
       mj_step1(m, d);
 
       fr3::JointVector q_curr = robot.q();
-      fr3::JointVector q_bias_compensation = robot.biasCompensation();
 
       Eigen::Vector3d desired_position = traj_ref.sample(d->time).position;
       Eigen::Vector3d desired_velocity = traj_ref.sample(d->time).velocity;
       Eigen::Vector3d current_position = robot.forwardKinematics(q_curr).block<3, 1>(0, 3);
       fr3::PositionJacobian position_jacobian = robot.positionJacobian(q_curr);
       Eigen::Vector3d current_velocity = position_jacobian * robot.dq();
+
+      Eigen::Matrix3d current_orientation = robot.forwardKinematics(q_curr).block<3, 3>(0, 0);
+      fr3::AngularJacobian angular_jacobian = robot.cartesianJacobian(q_curr).topRows<3>();
+      Eigen::Vector3d current_angular_velocity = angular_jacobian * robot.dq();
+      Eigen::Vector3d orientation_error = so3::vee(
+        0.5 * (
+            desired_orientation * current_orientation.transpose()
+            - current_orientation * desired_orientation.transpose()
+        )
+      );
+
       robot.setTorque(
-          controller.computeTaskTorque(
-            desired_position, desired_velocity, current_position, current_velocity, position_jacobian) 
+          orientation_controller.computeTaskTorque(
+            desired_orientation, 
+            desired_angular_velocity, 
+            current_orientation, 
+            current_angular_velocity, 
+            angular_jacobian) 
+          + position_controller.computeTaskTorque(
+            desired_position, 
+            desired_velocity, 
+            current_position, 
+            current_velocity, 
+            position_jacobian) 
           + robot.biasCompensation()
       );
-      file << d->time << "," 
+
+      file_position << d->time << "," 
            << desired_position(0) << "," 
            << desired_position(1) << "," 
            << desired_position(2) << "," 
            << current_position(0) << "," 
            << current_position(1) << "," 
            << current_position(2) << "\n";
+      file_orientation
+            << d->time << ","
+            << orientation_error(0) << ","
+            << orientation_error(1) << ","
+            << orientation_error(2) << ","
+            << orientation_error.norm() << ","
+            << desired_angular_velocity(0) << ","
+            << desired_angular_velocity(1) << ","
+            << desired_angular_velocity(2) << ","
+            << current_angular_velocity(0) << ","
+            << current_angular_velocity(1) << ","
+            << current_angular_velocity(2) << "\n";
       // std::cout << (desired_position - current_position) << '\n';
       // std::cout << torque.transpose() << '\n';
 
