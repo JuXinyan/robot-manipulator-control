@@ -250,13 +250,13 @@ int main(int argc, const char** argv) {
 
   fr3::CartesianController cartesian_controller(kp_cartesian_p, kd_cartesian_p, 
                                                 kp_cartesian_o, kd_cartesian_o);
+  fr3::Fr3Mujoco::KinematicsResult home_kinematics = robot.evaluateKinematics(q_home);
+  fr3::CartesianJacobian J_c_home = home_kinematics.cartesian_jacobian;
 
   // ====================== Set trajectory ======================
   Eigen::AngleAxisd rot_x(15.0 * deg_to_rad, Eigen::Vector3d::UnitX());
   Eigen::AngleAxisd rot_y(20.0 * deg_to_rad, Eigen::Vector3d::UnitY());
   Eigen::Matrix3d offsetOrientation = (rot_x * rot_y).toRotationMatrix();
-
-  fr3::Fr3Mujoco::KinematicsResult home_kinematics = robot.evaluateKinematics(q_home);
 
   Eigen::Vector3d ellipseCenter = home_kinematics.T_ee.block<3, 1>(0, 3);
   Eigen::Matrix3d anchorOrientation = home_kinematics.T_ee.block<3, 3>(0, 0);

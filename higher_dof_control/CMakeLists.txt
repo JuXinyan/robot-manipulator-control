@@ -11,8 +11,10 @@ find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
 add_executable(fr3_control
     src/ellipse_trajectory.cpp
-    app/main.cpp
-    # src/tests/kinematics_test.cpp
+    # app/main.cpp
+    app/redundancy_demo.cpp
+    # tests/kinematics_test.cpp
+    # tests/redundancy_test.cpp
     src/fr3/fr3_mujoco.cpp
     src/fr3/cartesian_controller.cpp
 )

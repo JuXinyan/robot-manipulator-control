@@ -31,42 +31,25 @@ robot-manipulator-control/
 │
 └── higher_dof_control/        # 7-DOF FR3 control
     ├── app/
-    │   └── main.cpp
+    │   ├── main.cpp
+    │   └── redundancy_demo.cpp
     │
     ├── include/
-    │   ├── fr3/
-    │   │   ├── cartesian_controller.hpp
-    │   │   ├── fr3_mujoco.hpp
-    │   │   └── fr3_types.hpp
-    │   ├── math/
-    │   │   ├── se3.hpp
-    │   │   └── so3.hpp
+    │   ├── fr3/                # FR3 interfaces and controllers
+    │   ├── math/               # Lie group utilities
     │   └── ellipse_trajectory.hpp
     │
     ├── src/
-    │   ├── fr3/
-    │   │   ├── cartesian_controller.cpp
-    │   │   └── fr3_mujoco.cpp
+    │   ├── fr3/                # FR3 implementations
     │   └── ellipse_trajectory.cpp
     │
     ├── tests/
-    │   └── kinematics_test.cpp
+    │   ├── kinematics_test.cpp
+    │   └── redundancy_test.cpp
     │
-    ├── scripts/
-    │   ├── plot_cartesian_orientation.py
-    │   └── plot_cartesian_position.py
+    ├── scripts/                # Offline plotting utilities
     │
-    ├── models/
-    │   └── franka_fr3/
-    │       ├── assets/
-    │       ├── fr3.png
-    │       ├── fr3.xml
-    │       ├── fr3_torque.xml
-    │       ├── scene.xml
-    │       ├── scene_torque.xml
-    │       ├── README.md
-    │       ├── CHANGELOG.md
-    │       └── LICENSE
+    ├── models/                 # FR3 MuJoCo models and assets
     │
     └── CMakeLists.txt
 ```
