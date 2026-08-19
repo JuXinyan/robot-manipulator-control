@@ -9,6 +9,31 @@ log_path = project_root / "logs" / "data_orientation.csv"
 
 data = pd.read_csv(log_path)
 
+required_columns = [
+    "time",
+    "e_R_x",
+    "e_R_y",
+    "e_R_z",
+    "e_R_norm",
+    "desired_wx",
+    "desired_wy",
+    "desired_wz",
+    "actual_wx",
+    "actual_wy",
+    "actual_wz",
+]
+
+missing_columns = [
+    column for column in required_columns
+    if column not in data.columns
+]
+
+if missing_columns:
+    raise ValueError(
+        "Missing required CSV columns: "
+        + ", ".join(missing_columns)
+    )
+
 time = data["time"]
 
 # One large figure containing all orientation plots
@@ -25,7 +50,7 @@ orientation_error_axes = {
 for coordinate, axis in orientation_error_axes.items():
     axis.plot(
         time,
-        data[f"orientation_error_{coordinate}"],
+        data[f"e_R_{coordinate}"],
     )
     axis.set_xlabel("Time [s]")
     axis.set_ylabel(f"Orientation error {coordinate} [-]")
@@ -37,7 +62,7 @@ for coordinate, axis in orientation_error_axes.items():
 error_norm_axis = fig.add_subplot(grid[1, 1])
 error_norm_axis.plot(
     time,
-    data["orientation_error_norm"],
+    data["e_R_norm"],
 )
 error_norm_axis.set_xlabel("Time [s]")
 error_norm_axis.set_ylabel("Orientation error norm [-]")

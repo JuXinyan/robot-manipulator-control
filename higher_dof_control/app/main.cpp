@@ -12,12 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 #include <GLFW/glfw3.h>
 #include <mujoco/mujoco.h>
@@ -130,61 +134,68 @@ void drawTrajectory(
     mjvScene* scene,
     const EllipseTrajectory& trajectory)
 {
-    const int numSegments = 100;
-    const double period = trajectory.period();
+    static constexpr int numSegments = 100;
+    static mjvGeom cachedGeoms[numSegments];
+    static bool cacheInitialized = false;
 
-    for (int i = 0; i < numSegments; ++i) {
-        const double t1 =
-            period * static_cast<double>(i) / numSegments;
-
-        const double t2 =
-            period * static_cast<double>(i + 1) / numSegments;
-
-        const auto point1 = trajectory.sample(t1);
-        const auto point2 = trajectory.sample(t2);
-
-        mjtNum from[3] = {
-            point1.position(0),
-            point1.position(1),
-            point1.position(2)
-        };
-
-        mjtNum to[3] = {
-            point2.position(0),
-            point2.position(1),
-            point2.position(2)
-        };
-
-        if (scene->ngeom >= scene->maxgeom) {
-            break;
-        }
-
-        mjvGeom* geom = &scene->geoms[scene->ngeom];
-
-        float rgba[4] = {
+    if (!cacheInitialized) {
+        const double period = trajectory.period();
+        const float rgba[4] = {
             0.2f,
             0.8f,
             0.2f,
             1.0f
         };
 
-        mjv_initGeom(
-            geom,
-            mjGEOM_LINE,
-            nullptr,
-            nullptr,
-            nullptr,
-            rgba
-        );
+        for (int i = 0; i < numSegments; ++i) {
+            const double t1 =
+                period * static_cast<double>(i) / numSegments;
 
-        mjv_connector(
-            geom,
-            mjGEOM_LINE,
-            1.0,
-            from,
-            to
-        );
+            const double t2 =
+                period * static_cast<double>(i + 1) / numSegments;
 
+            const auto point1 = trajectory.sample(t1);
+            const auto point2 = trajectory.sample(t2);
+
+            mjtNum from[3] = {
+                point1.position(0),
+                point1.position(1),
+                point1.position(2)
+            };
+
+            mjtNum to[3] = {
+                point2.position(0),
+                point2.position(1),
+                point2.position(2)
+            };
+
+            mjv_initGeom(
+                &cachedGeoms[i],
+                mjGEOM_LINE,
+                nullptr,
+                nullptr,
+                nullptr,
+                rgba
+            );
+
+            mjv_connector(
+                &cachedGeoms[i],
+                mjGEOM_LINE,
+                1.0,
+                from,
+                to
+            );
+        }
+
+        cacheInitialized = true;
+    }
+
+    for (int i = 0; i < numSegments; ++i) {
+        if (scene->ngeom >= scene->maxgeom) {
+            break;
+        }
+
+        scene->geoms[scene->ngeom] = cachedGeoms[i];
         scene->ngeom++;
     }
 }
@@ -200,10 +211,19 @@ int main(int argc, const char** argv) {
   file_position << "time,desired_x,desired_y,desired_z,actual_x,actual_y,actual_z\n";
   file_orientation
       << "time,"
-      << "orientation_error_x,orientation_error_y,orientation_error_z,"
-      << "orientation_error_norm,"
+      << "e_R_x,e_R_y,e_R_z,"
+      << "e_R_norm,"
       << "desired_wx,desired_wy,desired_wz,"
       << "actual_wx,actual_wy,actual_wz\n";
+
+  double log_time = 0.0;
+
+  Eigen::Vector3d log_p_d = Eigen::Vector3d::Zero();
+  Eigen::Vector3d log_p   = Eigen::Vector3d::Zero();
+
+  Eigen::Vector3d log_e_R     = Eigen::Vector3d::Zero();
+  Eigen::Vector3d log_omega_d = Eigen::Vector3d::Zero();
+  Eigen::Vector3d log_omega   = Eigen::Vector3d::Zero();
 
   // ======================= Model & Data ===================
   char error[1000];
@@ -218,9 +238,6 @@ int main(int argc, const char** argv) {
 
   // ====================== Robot Preparations ======================
   fr3::Fr3Mujoco robot(m, d);
-  // fr3::JointVector kp, kd;
-  // kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
-  // kd << 450, 450, 350, 350, 200, 200, 200;
   Eigen::Matrix3d kp_cartesian_p = kp_p.asDiagonal();
   Eigen::Matrix3d kd_cartesian_p = kd_p.asDiagonal();
   Eigen::Matrix3d kp_cartesian_o = kp_o.asDiagonal();
@@ -231,32 +248,36 @@ int main(int argc, const char** argv) {
   robot.setPosition(q_home);
   // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
 
-  fr3::CartesianPositionController position_controller(kp_cartesian_p, kd_cartesian_p);
-  fr3::CartesianOrientationController orientation_controller(kp_cartesian_o, kd_cartesian_o);
+  fr3::CartesianController cartesian_controller(kp_cartesian_p, kd_cartesian_p, 
+                                                kp_cartesian_o, kd_cartesian_o);
 
   // ====================== Set trajectory ======================
   Eigen::AngleAxisd rot_x(15.0 * deg_to_rad, Eigen::Vector3d::UnitX());
   Eigen::AngleAxisd rot_y(20.0 * deg_to_rad, Eigen::Vector3d::UnitY());
   Eigen::Matrix3d offsetOrientation = (rot_x * rot_y).toRotationMatrix();
 
-  Eigen::Vector3d ellipseCenter = robot.forwardKinematics(q_home).block<3, 1>(0, 3);
-  Eigen::Matrix3d anchorOrientation = robot.forwardKinematics(q_home).block<3, 3>(0, 0);
+  fr3::Fr3Mujoco::KinematicsResult home_kinematics = robot.evaluateKinematics(q_home);
+
+  Eigen::Vector3d ellipseCenter = home_kinematics.T_ee.block<3, 1>(0, 3);
+  Eigen::Matrix3d anchorOrientation = home_kinematics.T_ee.block<3, 3>(0, 0);
   Eigen::Matrix3d ellipseOrientation = anchorOrientation * offsetOrientation;
 
   EllipseTrajectory traj_ref(omega, ellipseAxesLength, ellipseOrientation, ellipseCenter);
 
-  Eigen::Matrix3d desired_orientation = robot.forwardKinematics(q_home).block<3, 3>(0, 0);
-  Eigen::Vector3d desired_angular_velocity(0, 0, 0);
+  Eigen::Matrix3d R_d = home_kinematics.T_ee.block<3, 3>(0, 0);
+  Eigen::Vector3d omega_d(0, 0, 0);
 
   // init GLFW
   if (!glfwInit()) {
     mju_error("Could not initialize GLFW");
   }
 
-  // create window, make OpenGL context current, request v-sync
+  // create window and make OpenGL context current
   GLFWwindow* window = glfwCreateWindow(1200, 900, "Demo", NULL, NULL);
   glfwMakeContextCurrent(window);
-  glfwSwapInterval(1);
+  // Render pacing is handled explicitly below so it stays at 60 Hz even on
+  // displays whose refresh rate is higher than 60 Hz.
+  glfwSwapInterval(0);
 
   // initialize visualization data structures
   mjv_defaultCamera(&cam);
@@ -264,6 +285,9 @@ int main(int argc, const char** argv) {
   cam.lookat[1] = 0.0;
   cam.lookat[2] = 0.45;
   mjv_defaultOption(&opt);
+  // Collision geoms are still active in physics, but the visual meshes in
+  // group 2 already provide the same visible robot surface.
+  opt.geomgroup[3] = 0;
   mjv_defaultScene(&scn);
   mjr_defaultContext(&con);
   mjv_defaultFigure(&fig);
@@ -280,76 +304,94 @@ int main(int argc, const char** argv) {
 
   // ====================================================================
   // =========================== main loop ===========================
+  using SimulationClock = std::chrono::steady_clock;
+  constexpr double targetFramePeriod = 1.0 / 60.0;
+  constexpr double maxFrameLag = 0.1;
+  const auto targetFrameDuration =
+      std::chrono::duration_cast<SimulationClock::duration>(
+          std::chrono::duration<double>(targetFramePeriod)
+      );
+  const double physicsTimestep = m->opt.timestep;
+  const int maxPhysicsStepsPerFrame =
+      static_cast<int>(std::ceil(targetFramePeriod / physicsTimestep));
+
+  double physicsAccumulator = 0.0;
+  const auto initialFrameStart = SimulationClock::now();
+  auto previousFrameStart = initialFrameStart;
+  auto nextFrameStart = initialFrameStart;
+
   // run main loop, target real-time simulation and 60 fps rendering
   while (!glfwWindowShouldClose(window)) {
-    // advance interactive simulation for 1/60 sec
-    //  Assuming MuJoCo can simulate faster than real-time, which it usually can,
-    //  this loop will finish on time for the next frame to be rendered at 60 fps.
-    //  Otherwise add a cpu timer and exit this loop when it is time to render.
-    mjtNum simstart = d->time;
+    const auto frameStart = SimulationClock::now();
+    const double elapsedWallTime = std::chrono::duration<double>(
+        frameStart - previousFrameStart
+    ).count();
+    previousFrameStart = frameStart;
+
+    physicsAccumulator += std::min(elapsedWallTime, maxFrameLag);
+    const auto physicsDeadline = frameStart + targetFrameDuration;
+
+    int physicsSteps = 0;
     // ====================================================================
-    while (d->time - simstart < 1.0/60.0) {
+    while (
+        physicsAccumulator >= physicsTimestep
+        && physicsSteps < maxPhysicsStepsPerFrame
+        && SimulationClock::now() < physicsDeadline
+    ) {
       mj_step1(m, d);
 
-      fr3::JointVector q_curr = robot.q();
+      const fr3::JointVector q = robot.q();
+      const fr3::JointVector dq = robot.dq();
 
-      Eigen::Vector3d desired_position = traj_ref.sample(d->time).position;
-      Eigen::Vector3d desired_velocity = traj_ref.sample(d->time).velocity;
-      Eigen::Vector3d current_position = robot.forwardKinematics(q_curr).block<3, 1>(0, 3);
-      fr3::PositionJacobian position_jacobian = robot.positionJacobian(q_curr);
-      Eigen::Vector3d current_velocity = position_jacobian * robot.dq();
+      EllipseTrajectory::TrajectoryPoint traj_ref_at_t = traj_ref.sample(d->time);
+      Eigen::Vector3d p_d = traj_ref_at_t.position;
+      Eigen::Vector3d v_d = traj_ref_at_t.velocity;
 
-      Eigen::Matrix3d current_orientation = robot.forwardKinematics(q_curr).block<3, 3>(0, 0);
-      fr3::AngularJacobian angular_jacobian = robot.cartesianJacobian(q_curr).topRows<3>();
-      Eigen::Vector3d current_angular_velocity = angular_jacobian * robot.dq();
-      Eigen::Vector3d orientation_error = so3::vee(
-        0.5 * (
-            desired_orientation * current_orientation.transpose()
-            - current_orientation * desired_orientation.transpose()
-        )
+      const fr3::Fr3Mujoco::KinematicsResult kinematics_result = robot.evaluateKinematics(q);
+      const Eigen::Matrix4d T_ee = kinematics_result.T_ee;
+      const fr3::CartesianJacobian J_c = kinematics_result.cartesian_jacobian;
+
+      Eigen::Vector3d p = T_ee.block<3, 1>(0, 3);
+      fr3::PositionJacobian J_p = J_c.bottomRows<3>();
+      Eigen::Vector3d v = J_p * dq;
+
+      Eigen::Matrix3d R = T_ee.block<3, 3>(0, 0);
+      fr3::AngularJacobian J_omega = J_c.topRows<3>();
+      Eigen::Vector3d omega = J_omega * dq;
+      Eigen::Vector3d e_R = so3::vee(
+        0.5 * ( R_d * R.transpose() - R * R_d.transpose())
       );
-
+      
       robot.setTorque(
-          orientation_controller.computeTaskTorque(
-            desired_orientation, 
-            desired_angular_velocity, 
-            current_orientation, 
-            current_angular_velocity, 
-            angular_jacobian) 
-          + position_controller.computeTaskTorque(
-            desired_position, 
-            desired_velocity, 
-            current_position, 
-            current_velocity, 
-            position_jacobian) 
+          cartesian_controller.computeTaskTorque(
+            p_d, v_d, p, v, 
+            R_d, omega_d, R, omega, 
+            J_p, J_omega) 
           + robot.biasCompensation()
       );
 
-      file_position << d->time << "," 
-           << desired_position(0) << "," 
-           << desired_position(1) << "," 
-           << desired_position(2) << "," 
-           << current_position(0) << "," 
-           << current_position(1) << "," 
-           << current_position(2) << "\n";
-      file_orientation
-            << d->time << ","
-            << orientation_error(0) << ","
-            << orientation_error(1) << ","
-            << orientation_error(2) << ","
-            << orientation_error.norm() << ","
-            << desired_angular_velocity(0) << ","
-            << desired_angular_velocity(1) << ","
-            << desired_angular_velocity(2) << ","
-            << current_angular_velocity(0) << ","
-            << current_angular_velocity(1) << ","
-            << current_angular_velocity(2) << "\n";
-      // std::cout << (desired_position - current_position) << '\n';
-      // std::cout << torque.transpose() << '\n';
+      // Save only the latest physics-step data
+      log_time = d->time;
+      log_p_d = p_d;
+      log_p = p;
+
+      log_e_R = e_R;
+      log_omega_d = omega_d;
+      log_omega = omega;
 
       mj_step2(m, d);
+      physicsAccumulator -= physicsTimestep;
+      physicsSteps++;
     }
-    // std::cout << robot.biasCompensation().transpose() << '\n';
+
+    // Drop excessive backlog instead of letting physics starve rendering and
+    // window event handling for many consecutive frames.
+    if (physicsAccumulator >= physicsTimestep) {
+      physicsAccumulator = std::fmod(
+          physicsAccumulator,
+          physicsTimestep
+      );
+    }
 
     // get framebuffer viewport
     mjrRect viewport = {0, 0, 0, 0};
@@ -360,11 +402,44 @@ int main(int argc, const char** argv) {
     drawTrajectory(&scn, traj_ref);
     mjr_render(viewport, &scn, &con);
 
-    // swap OpenGL buffers (blocking call due to v-sync)
+    if (physicsSteps > 0) {
+      file_position
+          << log_time << ","
+          << log_p_d(0) << ","
+          << log_p_d(1) << ","
+          << log_p_d(2) << ","
+          << log_p(0) << ","
+          << log_p(1) << ","
+          << log_p(2) << "\n";
+
+      file_orientation
+          << log_time << ","
+          << log_e_R(0) << ","
+          << log_e_R(1) << ","
+          << log_e_R(2) << ","
+          << log_e_R.norm() << ","
+          << log_omega_d(0) << ","
+          << log_omega_d(1) << ","
+          << log_omega_d(2) << ","
+          << log_omega(0) << ","
+          << log_omega(1) << ","
+          << log_omega(2) << "\n";
+    }
+
+    // Present immediately; the explicit limiter below controls render rate.
     glfwSwapBuffers(window);
 
     // process pending GUI events, call GLFW callbacks
     glfwPollEvents();
+
+    nextFrameStart += targetFrameDuration;
+    const auto frameEnd = SimulationClock::now();
+    if (frameEnd < nextFrameStart) {
+      std::this_thread::sleep_until(nextFrameStart);
+    } else {
+      // Do not accumulate missed render frames after a temporary stall.
+      nextFrameStart = frameEnd;
+    }
   }
   //free visualization storage
   mjv_freeScene(&scn);

@@ -29,7 +29,7 @@ robot-manipulator-control/
 │   │   └── trajectory.cpp
 │   └── CMakeLists.txt
 │
-└── higher_dof_control/        # TODO: under development
+└── higher_dof_control/        # 7-DOF FR3 control
     ├── app/
     │   └── main.cpp
     │
@@ -38,6 +38,9 @@ robot-manipulator-control/
     │   │   ├── cartesian_controller.hpp
     │   │   ├── fr3_mujoco.hpp
     │   │   └── fr3_types.hpp
+    │   ├── math/
+    │   │   ├── se3.hpp
+    │   │   └── so3.hpp
     │   └── ellipse_trajectory.hpp
     │
     ├── src/
@@ -49,9 +52,14 @@ robot-manipulator-control/
     ├── tests/
     │   └── kinematics_test.cpp
     │
+    ├── scripts/
+    │   ├── plot_cartesian_orientation.py
+    │   └── plot_cartesian_position.py
+    │
     ├── models/
     │   └── franka_fr3/
     │       ├── assets/
+    │       ├── fr3.png
     │       ├── fr3.xml
     │       ├── fr3_torque.xml
     │       ├── scene.xml
@@ -61,6 +69,7 @@ robot-manipulator-control/
     │       └── LICENSE
     │
     └── CMakeLists.txt
+```
 
 ## 1. Two-DOF Robot Arm Validation and Simple Control
 This 2-DOF model is used as a compact C++/MuJoCo learning and validation sandbox. 
@@ -193,4 +202,3 @@ Franka Research 3 (FR3), 7-DOF serial manipulator. See [FR3 Kinematic Configurat
 ~/.mujoco/mujoco-3.11.0/bin/simulate
 ```
 Then drag the desired `.xml` file into the `simulate` window.
-

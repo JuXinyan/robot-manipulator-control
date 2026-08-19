@@ -60,14 +60,6 @@ Eigen::Matrix4d Fr3Mujoco::poseToTransform(
     return transferMatrix;
 }
 
-Eigen::Matrix4d Fr3Mujoco::screwToSe3(const Fr3Mujoco::ScrewAxis& screwAxis){
-    Eigen::Matrix4d se3Matrix = Eigen::Matrix4d::Zero();
-    se3Matrix.block<3, 3>(0, 0) = so3::hat(screwAxis.head<3>());
-    se3Matrix.block<3, 1>(0, 3) = screwAxis.tail<3>();
-    return se3Matrix;
-}
-
-
 Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
     Eigen::Matrix<double, 6, 6> adjoint = Eigen::Matrix<double, 6, 6>::Zero();
 
@@ -187,45 +179,45 @@ void Fr3Mujoco::setPosition(const JointVector& joint_pos){
     }
 }
 
-// Forward Kinematics
-Eigen::Matrix4d Fr3Mujoco::forwardKinematics(const JointVector& joint_pos) const{
-    Eigen::Matrix4d T_fk = Eigen::Matrix4d::Identity();
-    for (int i = 0; i < kDof; ++ i){
-        T_fk = T_fk * screwToSe3(screw_axes_[i] * joint_pos(i)).exp();
-    }
-    T_fk = T_fk * zero_config_.M;
-    return T_fk;
-}
+// PoE kinematics evaluation (private)
+Fr3Mujoco::PoEKinematicsResult Fr3Mujoco::computePoEKinematics(const JointVector& joint_pos) const{
+    PoEKinematicsResult poe_result;
 
-// Space Jacobian (6*kDof, where first 3 rows J_omega, second 3 rows J_velocity)
-Fr3Mujoco::SpatialJacobian Fr3Mujoco::spaceJacobian(const JointVector& joint_pos) const{
-    SpatialJacobian space_jacobian;
     Eigen::Matrix4d T_prefix = Eigen::Matrix4d::Identity();
+    SpatialJacobian J_s;
+
     for (int i = 0; i < kDof; ++ i){
-        space_jacobian.col(i) = adjointMatrix(T_prefix) * screw_axes_[i];
-
-        T_prefix *= (screwToSe3(screw_axes_[i]) * joint_pos(i)).exp();
+        J_s.col(i) = adjointMatrix(T_prefix) * screw_axes_[i];
+        T_prefix = T_prefix * se3::exp(screw_axes_[i], joint_pos(i));
     }
-    return space_jacobian;
+    Eigen::Matrix4d T_ee = T_prefix * zero_config_.M;
+
+    poe_result.T_ee = T_ee;
+    poe_result.spatial_jacobian = J_s;
+
+    return poe_result;
 }
 
-// Position Jacobian (3*kDof)
-PositionJacobian Fr3Mujoco::positionJacobian(const JointVector& joint_pos) const{
-    PositionJacobian position_jacobian;
-    Eigen::Vector3d ee_pos = forwardKinematics(joint_pos).block<3, 1>(0, 3);
-    SpatialJacobian space_jacobian = spaceJacobian(joint_pos);
+// kinematics evaluation (public)
+Fr3Mujoco::KinematicsResult Fr3Mujoco::evaluateKinematics(const JointVector& joint_pos) const{
+    KinematicsResult kinematics_result;
+    PoEKinematicsResult poe_result = computePoEKinematics(joint_pos);
 
-    position_jacobian = space_jacobian.block<3, 7>(3, 0) - so3::hat(ee_pos) * space_jacobian.block<3, 7>(0, 0);
+    // T_ee
+    kinematics_result.T_ee = poe_result.T_ee;
 
-    return position_jacobian;
-}
+    // cartesian_jacobian
+    CartesianJacobian J_c;
+    // J_{c, w} = J_{s, w}
+    const SpatialJacobian& J_s = poe_result.spatial_jacobian;
+    J_c.block<3, 7>(0, 0) = J_s.block<3, 7>(0, 0);
+    // J_{c, v} = J_{s, v} - [p] * J_{s, w}
+    Eigen::Vector3d ee_pos = poe_result.T_ee.block<3, 1>(0, 3);
+    PositionJacobian J_p = J_s.block<3, 7>(3, 0) - so3::hat(ee_pos) * J_s.block<3, 7>(0, 0);
+    J_c.block<3, 7>(3, 0) = J_p;
+    kinematics_result.cartesian_jacobian = J_c;
 
-// Cartisian/Geometric Jacobian (6*kDof)
-CartesianJacobian Fr3Mujoco::cartesianJacobian(const JointVector& joint_pos) const{
-    CartesianJacobian cartisian_jacobian;
-    cartisian_jacobian.block<3, 7>(0, 0) = spaceJacobian(joint_pos).block<3, 7>(0, 0);
-    cartisian_jacobian.block<3, 7>(3, 0) = positionJacobian(joint_pos);
-    return cartisian_jacobian;
+    return kinematics_result;
 }
 
 }// fr3 namespace

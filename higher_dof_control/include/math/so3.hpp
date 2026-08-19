@@ -1,5 +1,6 @@
 #pragma once
 #include <cassert>
+#include <cmath>
 
 #include <Eigen/Dense>
 
@@ -26,4 +27,15 @@ inline Eigen::Vector3d vee(const Eigen::Matrix3d& skew_matrix){
     return axis_vector;
 }
 
-} // namespace
+// Using Rodrigous to calculate exp
+inline Eigen::Matrix3d exp(const Eigen::Vector3d& omega, const double theta){
+    assert(std::abs(omega.norm() - 1.0) < 1e-6);
+    const Eigen::Matrix3d omega_hat = hat(omega);
+
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    R += omega_hat * std::sin(theta) + (1 - std::cos(theta)) * omega_hat * omega_hat;
+
+    return R;
+}
+
+} // namespace so3

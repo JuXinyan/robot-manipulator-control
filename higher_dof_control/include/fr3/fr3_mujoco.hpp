@@ -4,15 +4,19 @@
 #include <array>
 
 #include "fr3/fr3_types.hpp"
-#include "math/so3.hpp"
+#include "math/se3.hpp"
 
 namespace fr3{
 
 class Fr3Mujoco{
 public:
-    using SpatialJacobian = Eigen::Matrix<double, 6, kDof>;
-
     Fr3Mujoco(const mjModel* model, mjData* data);
+
+    // Data Structures
+    struct KinematicsResult {
+        Eigen::Matrix4d T_ee;
+        CartesianJacobian cartesian_jacobian;
+    };
 
     // Gets
     JointVector q() const;
@@ -20,22 +24,18 @@ public:
     JointVector biasCompensation() const;
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
-    Eigen::Matrix3d eeOrientation()const;
+    Eigen::Matrix3d eeOrientation() const;
 
     // Sets
     void setTorque(const JointVector& joint_torque);
     void setPosition(const JointVector& joint_pos);
 
     // FK
-    Eigen::Matrix4d forwardKinematics(const JointVector& joint_pos) const;
-    // Jacobian
-    SpatialJacobian spaceJacobian(const JointVector& joint_pos) const; // 6*kDof
-    PositionJacobian positionJacobian(const JointVector& joint_pos) const; // 3*kDof
-    CartesianJacobian cartesianJacobian(const JointVector& joint_pos) const; // 6*kDof
+    KinematicsResult evaluateKinematics(const JointVector& joint_pos) const;
 
 private:
-    using ScrewAxis = Eigen::Matrix<double, 6, 1>;
-    using ScrewAxes = std::array<ScrewAxis, kDof>;
+    using ScrewAxes = std::array<se3::ScrewAxis, kDof>;
+    using SpatialJacobian = Eigen::Matrix<double, 6, kDof>;
 
     const mjModel* model_;
     mjData* data_;
@@ -51,6 +51,10 @@ private:
         std::array<Eigen::Matrix4d, kDof> T_base_body;
         Eigen::Matrix4d M;
     };
+    struct PoEKinematicsResult {
+        Eigen::Matrix4d T_ee;
+        SpatialJacobian spatial_jacobian;
+    };
 
     ZeroConfiguration zero_config_;
     ScrewAxes screw_axes_;
@@ -60,13 +64,12 @@ private:
         const Eigen::Vector3d& position,
         const Eigen::Vector4d& quaternion
     );
-    static Eigen::Matrix4d screwToSe3(const ScrewAxis& screwAxis);
     static Eigen::Matrix<double, 6, 6> adjointMatrix(const Eigen::Matrix4d& T);
 
     // Private Methods
     ZeroConfiguration buildZeroConfiguration() const;
     ScrewAxes buildScrewAxes() const;
-
+    PoEKinematicsResult computePoEKinematics(const JointVector& joint_pos) const;
 };
 
 }// fr3 namespace
