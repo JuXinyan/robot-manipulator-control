@@ -10,9 +10,10 @@ find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
 add_executable(fr3_control
-    src/ellipse_trajectory.cpp
+    # src/cartesian_trajectory.cpp
     # app/main.cpp
-    app/redundancy_demo.cpp
+    # app/redundancy_demo.cpp
+    src/fr3/redundancy.cpp
     # tests/kinematics_test.cpp
     # tests/redundancy_test.cpp
     src/fr3/fr3_mujoco.cpp

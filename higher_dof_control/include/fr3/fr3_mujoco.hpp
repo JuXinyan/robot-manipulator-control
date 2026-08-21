@@ -17,8 +17,13 @@ public:
         Eigen::Matrix4d T_ee;
         CartesianJacobian cartesian_jacobian;
     };
+    struct JointLimits{
+        JointVector lower;
+        JointVector upper;
+    };
 
     // Gets
+    JointLimits jointLimits() const;
     JointVector q() const;
     JointVector dq() const;
     JointVector biasCompensation() const;

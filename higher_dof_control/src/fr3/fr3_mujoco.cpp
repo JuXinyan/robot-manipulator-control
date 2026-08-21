@@ -2,6 +2,7 @@
 #include <stdexcept>
 #include <string>
 #include <array>
+#include <cassert>
 #include <unsupported/Eigen/MatrixFunctions>
 
 #include "fr3/fr3_mujoco.hpp"
@@ -70,6 +71,19 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
     adjoint.block<3, 3>(3, 0) = so3::hat(position) * R;
     adjoint.block<3, 3>(3, 3) = R;
     return adjoint;
+}
+
+// Get joint limits
+Fr3Mujoco::JointLimits Fr3Mujoco::jointLimits() const{
+    JointLimits joint_limits;
+    for (int i = 0; i < kDof; i ++){
+        joint_limits.lower(i) = model_->jnt_range[2 * joint_ids_[i]];
+        joint_limits.upper(i) = model_->jnt_range[2 * joint_ids_[i] + 1];
+    }
+    const auto valid_limits = (joint_limits.upper.array() > joint_limits.lower.array());
+    assert(valid_limits.all());
+    
+    return joint_limits;
 }
 
 // Get pos

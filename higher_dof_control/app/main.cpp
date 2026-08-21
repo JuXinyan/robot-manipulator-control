@@ -31,7 +31,7 @@
 #include "fr3/fr3_types.hpp"
 #include "fr3/fr3_mujoco.hpp"
 #include "fr3/cartesian_controller.hpp"
-#include "ellipse_trajectory.hpp"
+#include "cartesian_trajectory.hpp"
 #include "math/so3.hpp"
 
 // MuJoCo data structures
@@ -132,7 +132,7 @@ void scroll(GLFWwindow* window, double xoffset, double yoffset) {
 // Draw control reference trajectory
 void drawTrajectory(
     mjvScene* scene,
-    const EllipseTrajectory& trajectory)
+    const trajectory::EllipseTrajectory& trajectory)
 {
     static constexpr int numSegments = 100;
     static mjvGeom cachedGeoms[numSegments];
@@ -262,7 +262,7 @@ int main(int argc, const char** argv) {
   Eigen::Matrix3d anchorOrientation = home_kinematics.T_ee.block<3, 3>(0, 0);
   Eigen::Matrix3d ellipseOrientation = anchorOrientation * offsetOrientation;
 
-  EllipseTrajectory traj_ref(omega, ellipseAxesLength, ellipseOrientation, ellipseCenter);
+  trajectory::EllipseTrajectory traj_ref(omega, ellipseAxesLength, ellipseOrientation, ellipseCenter);
 
   Eigen::Matrix3d R_d = home_kinematics.T_ee.block<3, 3>(0, 0);
   Eigen::Vector3d omega_d(0, 0, 0);
@@ -343,7 +343,7 @@ int main(int argc, const char** argv) {
       const fr3::JointVector q = robot.q();
       const fr3::JointVector dq = robot.dq();
 
-      EllipseTrajectory::TrajectoryPoint traj_ref_at_t = traj_ref.sample(d->time);
+      trajectory::CartesianTrajectoryPoint traj_ref_at_t = traj_ref.sample(d->time);
       Eigen::Vector3d p_d = traj_ref_at_t.position;
       Eigen::Vector3d v_d = traj_ref_at_t.velocity;
 
