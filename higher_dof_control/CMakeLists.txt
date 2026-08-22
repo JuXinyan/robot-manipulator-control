@@ -5,33 +5,121 @@ project(robot-manipulator-control LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# find Eigen
+# find Eigen and MuJoCo
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
-add_executable(fr3_control
-    # src/cartesian_trajectory.cpp
-    # app/main.cpp
-    # app/redundancy_demo.cpp
-    src/fr3/redundancy.cpp
-    # tests/kinematics_test.cpp
-    # tests/redundancy_test.cpp
-    src/fr3/fr3_mujoco.cpp
+# ==== library0: fr3_core
+add_library(fr3_core
+    src/cartesian_trajectory.cpp
     src/fr3/cartesian_controller.cpp
+    src/fr3/redundancy.cpp
+)
+target_include_directories(fr3_core
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(fr3_core
+    PUBLIC
+    Eigen3::Eigen
+)
+
+# ==== library1: mujoco_adapter_fr3
+add_library(mujoco_adapter_fr3
+    src/fr3/fr3_mujoco.cpp
+)
+target_include_directories(mujoco_adapter_fr3
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(mujoco_adapter_fr3
+    PUBLIC
+    mujoco::mujoco
+    fr3_core
+)
+
+# ==== library2: mujoco_viewer
+add_library(mujoco_viewer
+    src/simulation/mujoco_viewer.cpp
+)
+target_include_directories(mujoco_viewer
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(mujoco_viewer
+    PUBLIC
+    mujoco::mujoco
+    glfw
+)
+
+# ==== library3: simulation_runner
+add_library(simulation_runner
+    src/simulation/simulation_runner.cpp
+)
+target_include_directories(simulation_runner
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(simulation_runner
+    PUBLIC
+    mujoco::mujoco
+    mujoco_viewer
+)
+
+# ==== library4: experiment_support
+add_library(experiment_support
+    src/experiments/experiment_support.cpp
+)
+target_include_directories(experiment_support
+    PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+target_link_libraries(experiment_support
+    PUBLIC
+    fr3_core
+    mujoco_adapter_fr3
+    mujoco::mujoco
+)
+
+# ============== Executable Program 1 ==============
+add_executable(fr3_control
+    app/main.cpp
+    src/experiments/cartesian_tracking_experiment.cpp
 )
 
 target_link_libraries(fr3_control
     PRIVATE
+    fr3_core
+    mujoco_adapter_fr3
+    mujoco_viewer
+    simulation_runner
+    experiment_support
     mujoco::mujoco
-    Eigen3::Eigen
-    glfw
 )
 
-target_include_directories(fr3_control
+target_compile_definitions(fr3_control
     PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-target_compile_definitions(fr3_control PRIVATE
+
+# ============== Executable Program 2 ==============
+add_executable(fr3_redundancy_demo
+    app/redundancy_demo.cpp
+    src/experiments/redundancy_experiment.cpp
+)
+
+target_link_libraries(fr3_redundancy_demo
+    PRIVATE
+    fr3_core
+    mujoco_adapter_fr3
+    mujoco_viewer
+    simulation_runner
+    experiment_support
+    mujoco::mujoco
+)
+
+target_compile_definitions(fr3_redundancy_demo
+    PRIVATE
     PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
 )

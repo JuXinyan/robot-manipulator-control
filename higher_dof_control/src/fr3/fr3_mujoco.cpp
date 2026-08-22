@@ -5,6 +5,7 @@
 #include <cassert>
 #include <unsupported/Eigen/MatrixFunctions>
 
+#include "fr3/fr3_types.hpp"
 #include "fr3/fr3_mujoco.hpp"
 
 namespace fr3{
@@ -74,7 +75,7 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
 }
 
 // Get joint limits
-Fr3Mujoco::JointLimits Fr3Mujoco::jointLimits() const{
+JointLimits Fr3Mujoco::jointLimits() const{
     JointLimits joint_limits;
     for (int i = 0; i < kDof; i ++){
         joint_limits.lower(i) = model_->jnt_range[2 * joint_ids_[i]];

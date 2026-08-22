@@ -6,7 +6,7 @@
 
 namespace redundancy{
 
-double jointCenteringCost(const fr3::JointVector& q, const fr3::Fr3Mujoco::JointLimits& joint_limits){
+double jointCenteringCost(const fr3::JointVector& q, const fr3::JointLimits& joint_limits){
     const fr3::JointVector half_range = 0.5 * (joint_limits.upper - joint_limits.lower);
     const fr3::JointVector q_mid = 0.5 * (joint_limits.upper + joint_limits.lower);
     const fr3::JointVector normalized_offset = (q - q_mid).cwiseQuotient(half_range);
@@ -15,7 +15,7 @@ double jointCenteringCost(const fr3::JointVector& q, const fr3::Fr3Mujoco::Joint
 }
 
 fr3::JointVector jointCenteringCostGradient(
-    const fr3::JointVector& q, const fr3::Fr3Mujoco::JointLimits& joint_limits
+    const fr3::JointVector& q, const fr3::JointLimits& joint_limits
 ){
     const fr3::JointVector half_range = 0.5 * (joint_limits.upper - joint_limits.lower);
     const fr3::JointVector q_mid = 0.5 * (joint_limits.upper + joint_limits.lower);

@@ -1,0 +1,130 @@
+#include "experiments/redundancy_experiment.hpp"
+
+#include <utility>
+
+#include "fr3/redundancy.hpp"
+
+namespace experiments {
+
+RedundancyExperiment::RedundancyExperiment(
+    fr3::Fr3Mujoco& robot,
+    RedundancyExperimentConfig config
+)
+    : robot_(robot),
+      config_(std::move(config)),
+      controller_(config_.position_kp.asDiagonal(),
+                config_.position_kd.asDiagonal()),
+      trajectory_(
+          makeHomeCenteredEllipse(
+              robot_,
+              config_.home_configuration,
+              config_.angular_frequency,
+              config_.ellipse_axes_length,
+              config_.ellipse_rotation_degrees)),
+      overlay_(trajectory_),
+      joint_limits_(robot_.jointLimits()){
+}
+
+void RedundancyExperiment::onStart()
+{
+    robot_.setPosition(config_.home_configuration);
+    openFreshLog(log_file_, config_.log_path);
+    writeLogHeader();
+}
+
+void RedundancyExperiment::writeLogHeader()
+{
+    log_file_ << "time";
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            log_file_ << ",T_" << row << column;
+        }
+    }
+    for (int index = 0; index < fr3::kDof; ++index) {
+        log_file_ << ",current_q" << index + 1;
+    }
+    for (int index = 0; index < 3; ++index) {
+        log_file_ << ",cartesian_target" << index + 1;
+    }
+    log_file_ << ",centering_cost\n";
+}
+
+void RedundancyExperiment::onControlStep(double simulation_time)
+{
+    const fr3::JointVector q = robot_.q();
+    const fr3::JointVector dq = robot_.dq();
+
+    const auto trajectory_reference = trajectory_.sample(simulation_time);
+    const Eigen::Vector3d desired_position = trajectory_reference.position;
+    const Eigen::Vector3d desired_velocity = trajectory_reference.velocity;
+
+    const auto kinematics = robot_.evaluateKinematics(q);
+
+    const Eigen::Matrix4d transformation = kinematics.T_ee;
+    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
+    const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
+
+    const Eigen::Vector3d position = transformation.block<3, 1>(0, 3);
+    const Eigen::Vector3d velocity = position_jacobian * dq;
+
+    fr3::JointVector nullspace_torque = fr3::JointVector::Zero();
+
+    if (config_.enable_redundancy) {
+        const fr3::JointVector gradient =
+            redundancy::jointCenteringCostGradient(
+                q,
+                joint_limits_);
+
+        const Eigen::Matrix<double, fr3::kDof, fr3::kDof> projector = 
+            redundancy::nullSpaceProjector(
+                cartesian_jacobian,
+                config_.relative_tolerance);
+
+        const fr3::JointVector secondary_torque = -config_.centering_gain * gradient
+                                                -config_.nullspace_damping * dq;
+        nullspace_torque = projector.transpose() * secondary_torque;
+    }
+
+    robot_.setTorque(
+        controller_.computeTaskTorque(
+            desired_position, desired_velocity,
+            position, velocity,
+            position_jacobian
+        )
+        + nullspace_torque
+        + robot_.biasCompensation()
+    );
+}
+
+void RedundancyExperiment::onFrame(double simulation_time)
+{
+    const fr3::JointVector q = robot_.q();
+
+    const auto kinematics =robot_.evaluateKinematics(q);
+
+    const Eigen::Vector3d cartesian_target = trajectory_.sample(simulation_time).position;
+
+    const double centering_cost =
+        redundancy::jointCenteringCost(q, joint_limits_);
+
+    log_file_ << simulation_time;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            log_file_ << "," << kinematics.T_ee(row, column);
+        }
+    }
+    for (int index = 0; index < fr3::kDof; ++index) {
+        log_file_ << "," << q(index);
+    }
+    for (int index = 0; index < 3; ++index) {
+        log_file_ << "," << cartesian_target(index);
+    }
+    log_file_ << "," << centering_cost << "\n";
+}
+
+void RedundancyExperiment::drawOverlay(mjvScene* scene)
+{
+    overlay_.draw(scene);
+}
+
+}  // namespace experiments
