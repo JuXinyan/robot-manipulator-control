@@ -8,7 +8,7 @@
 #include <Eigen/Core>
 #include <mujoco/mujoco.h>
 
-#include "cartesian_trajectory.hpp"
+#include "trajectory/cartesian_trajectory.hpp"
 #include "fr3/fr3_mujoco.hpp"
 #include "fr3/fr3_types.hpp"
 
@@ -19,6 +19,7 @@ trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     const fr3::JointVector& home_configuration,
     double angular_frequency,
     const Eigen::Vector2d& ellipse_axes_length,
+    const Eigen::Vector3d& ellipse_shift_distances,
     const Eigen::Vector3d& ellipse_rotation_degrees
 );
 

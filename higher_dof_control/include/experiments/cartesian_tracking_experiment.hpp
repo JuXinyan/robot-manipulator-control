@@ -4,9 +4,9 @@
 #include <fstream>
 #include <numbers>
 
-#include <Eigen/Core>
+#include <Eigen/Dense>
 
-#include "cartesian_trajectory.hpp"
+#include "trajectory/cartesian_trajectory.hpp"
 #include "experiments/experiment_support.hpp"
 #include "fr3/cartesian_controller.hpp"
 #include "fr3/fr3_mujoco.hpp"
@@ -25,6 +25,7 @@ struct CartesianTrackingConfig {
 
     double angular_frequency = 30.0 / 180.0 * std::numbers::pi;
     Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.05, 0.01);
+    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(- 0.08, - 0.01, - 0.02);
     Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(15.0, 20.0, 0.0);
 
     std::filesystem::path position_log_path;

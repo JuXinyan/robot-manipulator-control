@@ -9,17 +9,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 
-# ==== library0: fr3_core
-add_library(fr3_core
-    src/cartesian_trajectory.cpp
+# ==== library0: robot_control_core
+add_library(robot_control_core
+    src/trajectory/cartesian_trajectory.cpp
     src/fr3/cartesian_controller.cpp
     src/fr3/redundancy.cpp
+    src/fr3/jacobian_diagnostics.cpp
 )
-target_include_directories(fr3_core
+target_include_directories(robot_control_core
     PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
-target_link_libraries(fr3_core
+target_link_libraries(robot_control_core
     PUBLIC
     Eigen3::Eigen
 )
@@ -35,7 +36,7 @@ target_include_directories(mujoco_adapter_fr3
 target_link_libraries(mujoco_adapter_fr3
     PUBLIC
     mujoco::mujoco
-    fr3_core
+    robot_control_core
 )
 
 # ==== library2: mujoco_viewer
@@ -76,7 +77,7 @@ target_include_directories(experiment_support
 )
 target_link_libraries(experiment_support
     PUBLIC
-    fr3_core
+    robot_control_core
     mujoco_adapter_fr3
     mujoco::mujoco
 )
@@ -89,7 +90,7 @@ add_executable(fr3_control
 
 target_link_libraries(fr3_control
     PRIVATE
-    fr3_core
+    robot_control_core
     mujoco_adapter_fr3
     mujoco_viewer
     simulation_runner
@@ -111,7 +112,7 @@ add_executable(fr3_redundancy_demo
 
 target_link_libraries(fr3_redundancy_demo
     PRIVATE
-    fr3_core
+    robot_control_core
     mujoco_adapter_fr3
     mujoco_viewer
     simulation_runner

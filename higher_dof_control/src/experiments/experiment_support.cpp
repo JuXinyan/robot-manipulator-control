@@ -12,6 +12,7 @@ trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     const fr3::JointVector& home_configuration,
     double angular_frequency,
     const Eigen::Vector2d& ellipse_axes_length,
+    const Eigen::Vector3d& ellipse_shift_distances,
     const Eigen::Vector3d& ellipse_rotation_degrees
 )
 {
@@ -32,7 +33,7 @@ trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     const Eigen::Matrix3d anchor_orientation = home_kinematics.T_ee.block<3, 3>(0, 0);
     const Eigen::Matrix3d ellipse_orientation = anchor_orientation * offset_orientation;
 
-    const Eigen::Vector3d ellipse_center = home_kinematics.T_ee.block<3, 1>(0, 3);
+    const Eigen::Vector3d ellipse_center = home_kinematics.T_ee.block<3, 1>(0, 3) + ellipse_shift_distances;
 
     return trajectory::EllipseTrajectory(
         angular_frequency,

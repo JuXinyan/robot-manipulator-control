@@ -4,9 +4,9 @@
 #include <fstream>
 #include <numbers>
 
-#include <Eigen/Core>
+#include <Eigen/Dense>
 
-#include "cartesian_trajectory.hpp"
+#include "trajectory/cartesian_trajectory.hpp"
 #include "experiments/experiment_support.hpp"
 #include "fr3/cartesian_controller.hpp"
 #include "fr3/fr3_mujoco.hpp"
@@ -21,10 +21,11 @@ struct RedundancyExperimentConfig {
     Eigen::Vector3d position_kp = Eigen::Vector3d(4500.0, 4500.0, 4500.0);
     Eigen::Vector3d position_kd = Eigen::Vector3d(500.0, 500.0, 500.0);
 
-    double angular_frequency = 50.0 / 180.0 * std::numbers::pi;
+    double angular_frequency = 100.0 / 180.0 * std::numbers::pi;
 
     Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.2, 0.14);
-    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(35.0, 45.0, 15.0);
+    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(- 0.08, - 0.05, 0.16);
+    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(15.0, 60.0, 15.0);
 
     bool enable_redundancy = false;
     double centering_gain = 2.0;

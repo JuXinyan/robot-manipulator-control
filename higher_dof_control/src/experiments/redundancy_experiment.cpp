@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "fr3/redundancy.hpp"
+#include "fr3/jacobian_diagnostics.hpp"
 
 namespace experiments {
 
@@ -20,6 +21,7 @@ RedundancyExperiment::RedundancyExperiment(
               config_.home_configuration,
               config_.angular_frequency,
               config_.ellipse_axes_length,
+              config_.ellipse_shift_distances,
               config_.ellipse_rotation_degrees)),
       overlay_(trajectory_),
       joint_limits_(robot_.jointLimits()){
@@ -46,7 +48,11 @@ void RedundancyExperiment::writeLogHeader()
     for (int index = 0; index < 3; ++index) {
         log_file_ << ",cartesian_target" << index + 1;
     }
-    log_file_ << ",centering_cost\n";
+    log_file_ << ",centering_cost";
+    
+    // Jacobian Analysis
+    log_file_ << ",min_singular_value" << ",max_singular_value"
+            << ",condition_number" << ",manipulability\n";
 }
 
 void RedundancyExperiment::onControlStep(double simulation_time)
@@ -68,29 +74,23 @@ void RedundancyExperiment::onControlStep(double simulation_time)
     const Eigen::Vector3d velocity = position_jacobian * dq;
 
     fr3::JointVector nullspace_torque = fr3::JointVector::Zero();
-
     if (config_.enable_redundancy) {
         const fr3::JointVector gradient =
-            redundancy::jointCenteringCostGradient(
-                q,
-                joint_limits_);
+            redundancy::jointCenteringCostGradient(q, joint_limits_);
 
         const Eigen::Matrix<double, fr3::kDof, fr3::kDof> projector = 
             redundancy::nullSpaceProjector(
-                cartesian_jacobian,
+                position_jacobian,
                 config_.relative_tolerance);
-
         const fr3::JointVector secondary_torque = -config_.centering_gain * gradient
                                                 -config_.nullspace_damping * dq;
         nullspace_torque = projector.transpose() * secondary_torque;
     }
 
-    robot_.setTorque(
-        controller_.computeTaskTorque(
+    robot_.setTorque(controller_.computeTaskTorque(
             desired_position, desired_velocity,
             position, velocity,
-            position_jacobian
-        )
+            position_jacobian)
         + nullspace_torque
         + robot_.biasCompensation()
     );
@@ -107,6 +107,12 @@ void RedundancyExperiment::onFrame(double simulation_time)
     const double centering_cost =
         redundancy::jointCenteringCost(q, joint_limits_);
 
+    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
+    const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
+    const diagnostics::JacobianDiagnostics jacobian_diagnostics = 
+        diagnostics::analyzeJacobian(position_jacobian,
+                    config_.relative_tolerance);
+
     log_file_ << simulation_time;
     for (int row = 0; row < 4; ++row) {
         for (int column = 0; column < 4; ++column) {
@@ -119,7 +125,12 @@ void RedundancyExperiment::onFrame(double simulation_time)
     for (int index = 0; index < 3; ++index) {
         log_file_ << "," << cartesian_target(index);
     }
-    log_file_ << "," << centering_cost << "\n";
+    log_file_ << "," << centering_cost;
+
+    log_file_ << "," << jacobian_diagnostics.min_singular_value;
+    log_file_ << "," << jacobian_diagnostics.max_singular_value;
+    log_file_ << "," << jacobian_diagnostics.condition_number;
+    log_file_ << "," << jacobian_diagnostics.manipulability << "\n";
 }
 
 void RedundancyExperiment::drawOverlay(mjvScene* scene)

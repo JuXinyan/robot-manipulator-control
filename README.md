@@ -172,6 +172,7 @@ cmake -S . -B build \
     -DCMAKE_PREFIX_PATH="$HOME/.mujoco/mujoco-3.11.0"
 cmake --build build
 ./build/fr3_control
+./build/fr3_redundancy_demo
 ```
 
 ### 2.1 Overview and Setup

@@ -20,6 +20,7 @@ CartesianTrackingExperiment::CartesianTrackingExperiment(
               config_.home_configuration,
               config_.angular_frequency,
               config_.ellipse_axes_length,
+              config_.ellipse_shift_distances,
               config_.ellipse_rotation_degrees)),
       overlay_(trajectory_),
       desired_orientation_(

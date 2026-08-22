@@ -13,7 +13,7 @@ fr3::JointVector jointCenteringCostGradient(
 );
 
 Eigen::Matrix<double, fr3::kDof, fr3::kDof> nullSpaceProjector(
-    const fr3::CartesianJacobian& J_c,
+    const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>& J,
     const double relative_tolerance
 );
 

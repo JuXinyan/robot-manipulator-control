@@ -2,7 +2,7 @@
 #include <cmath>
 #include <numbers>
 
-#include "cartesian_trajectory.hpp"
+#include "trajectory/cartesian_trajectory.hpp"
 
 namespace trajectory{
 

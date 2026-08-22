@@ -1,8 +1,8 @@
 #include <Eigen/Dense>
 
+#include "math/linear_algebra.hpp"
 #include "fr3/fr3_types.hpp"
 #include "fr3/redundancy.hpp"
-#include "math/linear_algebra.hpp"
 
 namespace redundancy{
 
@@ -27,12 +27,12 @@ fr3::JointVector jointCenteringCostGradient(
 }
 
 Eigen::Matrix<double, fr3::kDof, fr3::kDof> nullSpaceProjector(
-    const fr3::CartesianJacobian& J_c,
+    const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>& J,
     const double relative_tolerance
 ){
     Eigen::Matrix<double, fr3::kDof, fr3::kDof> N;
     N = Eigen::Matrix<double, fr3::kDof, fr3::kDof>::Identity()
-        - linalg::pseudoInverse(J_c, relative_tolerance) * J_c;
+        - linalg::pseudoInverse(J, relative_tolerance) * J;
     return N;
 }
 

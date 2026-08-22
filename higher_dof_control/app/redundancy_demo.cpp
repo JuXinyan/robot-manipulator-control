@@ -48,7 +48,7 @@ int main()
         simulation::SimulationRunner runner(model, data, viewer);
 
         const bool experiment_modes[] = {true, false};
-        constexpr double experiment_duration = 50.0;
+        constexpr double experiment_duration = 25.0;
 
         for (const bool enable_redundancy : experiment_modes) {
             experiments::RedundancyExperimentConfig config;
