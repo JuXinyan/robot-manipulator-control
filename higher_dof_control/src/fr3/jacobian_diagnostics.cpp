@@ -11,9 +11,9 @@ namespace diagnostics{
 
 JacobianDiagnostics analyzeJacobian(
     Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>> J,
-    const double relative_tolerance
+    const double moore_penrose_relative_tolerance
 ){
-    assert(relative_tolerance >= 0.0);
+    assert(moore_penrose_relative_tolerance >= 0.0);
 
     JacobianDiagnostics diagnostics;
     Eigen::JacobiSVD<Eigen::MatrixXd> svd(J);
@@ -27,7 +27,7 @@ JacobianDiagnostics analyzeJacobian(
     diagnostics.max_singular_value = sigma_max;
     
     double condition_number;
-    const double threshold = relative_tolerance * sigma_max;
+    const double threshold = moore_penrose_relative_tolerance * sigma_max;
     if (sigma_min <= threshold) {
         condition_number = std::numeric_limits<double>::infinity();
     } else {

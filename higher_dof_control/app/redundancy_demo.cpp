@@ -10,6 +10,22 @@
 #include "simulation/mujoco_viewer.hpp"
 #include "simulation/simulation_runner.hpp"
 
+namespace{
+std::string_view redundancyLogFilename(
+    experiments::RedundancyMode mode
+) {
+    switch (mode) {
+        case experiments::RedundancyMode::Disabled:
+            return "redundancy_disabled.csv";
+        case experiments::RedundancyMode::MoorePenrose:
+            return "redundancy_enabled.csv";
+        case experiments::RedundancyMode::DampedLeastSquares:
+            return "redundancy_damped_least_squares.csv";
+    }
+    throw std::logic_error("Unknown redundancy mode.");
+}
+}
+
 int main()
 {
     const std::filesystem::path project_root = PROJECT_ROOT;
@@ -47,22 +63,21 @@ int main()
 
         simulation::SimulationRunner runner(model, data, viewer);
 
-        const bool experiment_modes[] = {true, false};
+        const experiments::RedundancyMode experiment_modes[] = {
+            // experiments::RedundancyMode::Disabled, 
+            // experiments::RedundancyMode::MoorePenrose,
+            experiments::RedundancyMode::DampedLeastSquares};
         constexpr double experiment_duration = 25.0;
 
-        for (const bool enable_redundancy : experiment_modes) {
+        for (const experiments::RedundancyMode redundancy_mode : experiment_modes) {
             experiments::RedundancyExperimentConfig config;
 
             config.home_configuration = fr3::JointVector(
                 0.0, 0.0, 0.0,
                 -1.57079, 0.0, 1.57079,
                 -0.7853);
-            config.enable_redundancy = enable_redundancy;
-            config.log_path = log_directory / (
-                enable_redundancy
-                    ? "redundancy_enabled.csv"
-                    : "redundancy_disabled.csv"
-            );
+            config.redundancy_mode = redundancy_mode;
+            config.log_path = log_directory / redundancyLogFilename(redundancy_mode);
 
             experiments::RedundancyExperiment experiment(robot, config);
 

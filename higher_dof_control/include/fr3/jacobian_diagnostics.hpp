@@ -15,7 +15,7 @@ struct JacobianDiagnostics
 
 JacobianDiagnostics analyzeJacobian(
     Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>> J,
-    const double relative_tolerance
+    const double moore_penrose_relative_tolerance
 );
 
 

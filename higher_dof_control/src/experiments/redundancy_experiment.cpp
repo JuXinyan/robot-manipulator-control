@@ -36,6 +36,24 @@ void RedundancyExperiment::onStart()
 
 void RedundancyExperiment::writeLogHeader()
 {
+    switch (config_.redundancy_mode) {
+    case experiments::RedundancyMode::Disabled:
+        log_file_ << "# redundancy_mode=Disabled\n";
+        break;
+
+    case experiments::RedundancyMode::MoorePenrose:
+        log_file_ << "# redundancy_mode=MoorePenrose\n";
+        log_file_ << "# relative_tolerance="
+                  << config_.moore_penrose_relative_tolerance << '\n';
+        break;
+
+    case experiments::RedundancyMode::DampedLeastSquares:
+        log_file_ << "# redundancy_mode=DampedLeastSquares\n";
+        log_file_ << "# damping_factor="
+                  << config_.damped_least_squares_damping_factor << '\n';
+        break;
+    }
+
     log_file_ << "time";
     for (int row = 0; row < 4; ++row) {
         for (int column = 0; column < 4; ++column) {
@@ -74,17 +92,32 @@ void RedundancyExperiment::onControlStep(double simulation_time)
     const Eigen::Vector3d velocity = position_jacobian * dq;
 
     fr3::JointVector nullspace_torque = fr3::JointVector::Zero();
-    if (config_.enable_redundancy) {
-        const fr3::JointVector gradient =
-            redundancy::jointCenteringCostGradient(q, joint_limits_);
+    Eigen::Matrix<double, fr3::kDof, fr3::kDof> null_space_projector;
 
-        const Eigen::Matrix<double, fr3::kDof, fr3::kDof> projector = 
-            redundancy::nullSpaceProjector(
-                position_jacobian,
-                config_.relative_tolerance);
-        const fr3::JointVector secondary_torque = -config_.centering_gain * gradient
-                                                -config_.nullspace_damping * dq;
-        nullspace_torque = projector.transpose() * secondary_torque;
+    switch (config_.redundancy_mode){
+        case experiments::RedundancyMode::Disabled:
+            break;
+
+        case experiments::RedundancyMode::MoorePenrose:
+        case experiments::RedundancyMode::DampedLeastSquares:{
+            const fr3::JointVector gradient =
+                redundancy::jointCenteringCostGradient(q, joint_limits_);
+            if (config_.redundancy_mode == experiments::RedundancyMode::MoorePenrose) {
+                null_space_projector = redundancy::nullSpaceProjector(
+                                position_jacobian,
+                                config_.moore_penrose_relative_tolerance);
+            }
+            else {
+                null_space_projector = redundancy::dampedNullSpaceProjector(
+                                position_jacobian,
+                                config_.damped_least_squares_damping_factor);
+            }
+            const fr3::JointVector secondary_torque = -config_.centering_gain * gradient
+                                                    -config_.nullspace_damping * dq;
+            nullspace_torque = null_space_projector.transpose() * secondary_torque;
+
+            break;
+        }
     }
 
     robot_.setTorque(controller_.computeTaskTorque(
@@ -111,7 +144,7 @@ void RedundancyExperiment::onFrame(double simulation_time)
     const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
     const diagnostics::JacobianDiagnostics jacobian_diagnostics = 
         diagnostics::analyzeJacobian(position_jacobian,
-                    config_.relative_tolerance);
+                    config_.moore_penrose_relative_tolerance);
 
     log_file_ << simulation_time;
     for (int row = 0; row < 4; ++row) {

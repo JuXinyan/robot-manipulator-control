@@ -14,7 +14,12 @@ fr3::JointVector jointCenteringCostGradient(
 
 Eigen::Matrix<double, fr3::kDof, fr3::kDof> nullSpaceProjector(
     const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>& J,
-    const double relative_tolerance
+    const double moore_penrose_relative_tolerance
+);
+
+Eigen::Matrix<double, fr3::kDof, fr3::kDof> dampedNullSpaceProjector(
+    const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>& J,
+    const double damped_least_squares_damping_factor
 );
 
 } // namespace redundancy

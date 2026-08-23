@@ -15,6 +15,12 @@
 
 namespace experiments {
 
+enum class RedundancyMode{
+    Disabled,
+    MoorePenrose,
+    DampedLeastSquares
+};
+
 struct RedundancyExperimentConfig {
     fr3::JointVector home_configuration = fr3::JointVector::Zero();
 
@@ -27,10 +33,11 @@ struct RedundancyExperimentConfig {
     Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(- 0.08, - 0.05, 0.16);
     Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(15.0, 60.0, 15.0);
 
-    bool enable_redundancy = false;
+    RedundancyMode redundancy_mode = RedundancyMode::Disabled;
     double centering_gain = 2.0;
     double nullspace_damping = 0.1;
-    double relative_tolerance = 1e-4;
+    double moore_penrose_relative_tolerance = 1e-4;
+    double damped_least_squares_damping_factor = 0.3;
 
     std::filesystem::path log_path;
 };
