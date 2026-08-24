@@ -64,6 +64,11 @@ JOINT_ACCELERATION_COLUMNS = [
     for index in range(1, 8)
 ]
 
+ACTUAL_JOINT_ACCELERATION_COLUMNS = [
+    f"current_ddq{index}"
+    for index in range(1, 8)
+]
+
 JOINT_TORQUE_COLUMNS = [
     f"torque{index}"
     for index in range(1, 8)
@@ -327,6 +332,7 @@ def load_experiment(
         *TARGET_COLUMNS,
         *JOINT_POSITION_COLUMNS,
         *JOINT_VELOCITY_COLUMNS,
+        *ACTUAL_JOINT_ACCELERATION_COLUMNS,
         *JOINT_ACCELERATION_COLUMNS,
         *JOINT_TORQUE_COLUMNS,
         "solver_succeeded",
@@ -457,6 +463,7 @@ def load_redundancy_experiment(
         *POSITION_COLUMNS,
         *TARGET_COLUMNS,
         *JOINT_POSITION_COLUMNS,
+        *ACTUAL_JOINT_ACCELERATION_COLUMNS,
     ]
 
     missing_columns = [
@@ -873,10 +880,10 @@ def plot_redundancy_comparison(
         layout="constrained",
     )
 
-    tracking_axis = axes[0, 0]
-    error_axis = axes[0, 1]
-    centering_axis = axes[1, 0]
-    joint_axis = axes[1, 1]
+    error_axis = axes[0, 0]
+    centering_axis = axes[0, 1]
+    acceleration_axis = axes[1, 0]
+    utilization_axis = axes[1, 1]
 
     qp_window = analysis_window(
         qp_data,
@@ -885,38 +892,6 @@ def plot_redundancy_comparison(
 
     redundancy_window = analysis_window(
         redundancy_data,
-        start_time,
-    )
-
-    tracking_axis.plot(
-        qp_data["time"],
-        qp_data["cartesian_target2"],
-        color=TARGET_COLOR,
-        linestyle="--",
-        label="Target y",
-    )
-
-    tracking_axis.plot(
-        redundancy_data["time"],
-        redundancy_data["T_13"],
-        color=SECONDARY_COLOR,
-        label="DLS redundancy",
-    )
-
-    tracking_axis.plot(
-        qp_data["time"],
-        qp_data["T_13"],
-        color=PRIMARY_COLOR,
-        label="Inverse-dynamics QP",
-    )
-
-    tracking_axis.set_xlabel("Time [s]")
-    tracking_axis.set_ylabel("End-effector y [m]")
-    tracking_axis.set_title("Cartesian trajectory tracking")
-    tracking_axis.legend()
-
-    shade_startup(
-        tracking_axis,
         start_time,
     )
 
@@ -987,50 +962,101 @@ def plot_redundancy_comparison(
         start_time,
     )
 
-    qp_position_utilization = normalized_utilization(
-        qp_window[JOINT_POSITION_COLUMNS]
-        .to_numpy(dtype=float),
-        limits.position,
+    joint_index = 3
+
+    acceleration_axis.plot(
+        redundancy_data["time"],
+        redundancy_data[
+            ACTUAL_JOINT_ACCELERATION_COLUMNS[joint_index]
+        ],
+        color=SECONDARY_COLOR,
+        label="DLS redundancy",
     )
 
-    redundancy_position_utilization = normalized_utilization(
-        redundancy_window[JOINT_POSITION_COLUMNS]
+    acceleration_axis.plot(
+        qp_data["time"],
+        qp_data[
+            ACTUAL_JOINT_ACCELERATION_COLUMNS[joint_index]
+        ],
+        color=PRIMARY_COLOR,
+        label="Inverse-dynamics QP",
+    )
+
+    acceleration_axis.axhline(
+        limits.acceleration.lower[joint_index],
+        color=LIMIT_COLOR,
+        linestyle="--",
+        linewidth=1.0,
+        label="Acceleration limits",
+    )
+
+    acceleration_axis.axhline(
+        limits.acceleration.upper[joint_index],
+        color=LIMIT_COLOR,
+        linestyle="--",
+        linewidth=1.0,
+    )
+
+    acceleration_axis.set_xlabel("Time [s]")
+    acceleration_axis.set_ylabel(
+        "Actual joint acceleration [rad/s²]"
+    )
+    acceleration_axis.set_title("Joint 4 acceleration")
+    acceleration_axis.legend()
+
+    shade_startup(
+        acceleration_axis,
+        start_time,
+    )
+
+    qp_acceleration_utilization = normalized_utilization(
+        qp_data[ACTUAL_JOINT_ACCELERATION_COLUMNS]
         .to_numpy(dtype=float),
-        limits.position,
+        limits.acceleration,
+    )
+
+    redundancy_acceleration_utilization = normalized_utilization(
+        redundancy_data[ACTUAL_JOINT_ACCELERATION_COLUMNS]
+        .to_numpy(dtype=float),
+        limits.acceleration,
     )
 
     joint_indices = np.arange(JOINT_COUNT)
     bar_width = 0.36
 
-    joint_axis.bar(
+    utilization_axis.bar(
         joint_indices - 0.5 * bar_width,
         100.0
-        * np.sqrt(
-            np.mean(
-                redundancy_position_utilization**2,
-                axis=0,
-            )
+        * np.max(
+            redundancy_acceleration_utilization,
+            axis=0,
         ),
         width=bar_width,
         color=SECONDARY_COLOR,
         label="DLS redundancy",
     )
 
-    joint_axis.bar(
+    utilization_axis.bar(
         joint_indices + 0.5 * bar_width,
         100.0
-        * np.sqrt(
-            np.mean(
-                qp_position_utilization**2,
-                axis=0,
-            )
+        * np.max(
+            qp_acceleration_utilization,
+            axis=0,
         ),
         width=bar_width,
         color=PRIMARY_COLOR,
         label="Inverse-dynamics QP",
     )
 
-    joint_axis.set_xticks(
+    utilization_axis.axhline(
+        100.0,
+        color=LIMIT_COLOR,
+        linestyle="--",
+        linewidth=1.0,
+        label="Acceleration limit",
+    )
+
+    utilization_axis.set_xticks(
         joint_indices,
         [
             f"J{index}"
@@ -1038,13 +1064,15 @@ def plot_redundancy_comparison(
         ],
     )
 
-    joint_axis.set_xlabel("Joint")
-    joint_axis.set_ylabel(
-        "RMS offset from limit midpoint [%]"
+    utilization_axis.set_xlabel("Joint")
+    utilization_axis.set_ylabel(
+        "Peak actual acceleration utilization [%]"
     )
-    joint_axis.set_title("Per-joint posture utilization")
-    joint_axis.set_ylim(bottom=0.0)
-    joint_axis.legend()
+    utilization_axis.set_title(
+        "Acceleration-limit comparison (all samples)"
+    )
+    utilization_axis.set_ylim(bottom=0.0)
+    utilization_axis.legend()
 
     figure.suptitle(
         "FR3 control comparison: "

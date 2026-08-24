@@ -122,6 +122,15 @@ JointVector Fr3Mujoco::dq() const{
     return dq;
 }
 
+// Get acceleration
+JointVector Fr3Mujoco::ddq() const{
+    JointVector ddq(kDof);
+    for (std::size_t i = 0; i < kDof; ++i){
+        ddq(i) = data_->qacc[dof_adr_[i]];
+    }
+    return ddq;
+}
+
 // Get bias torque compensation
 JointVector Fr3Mujoco::biasCompensation() const{
     JointVector torque(kDof);

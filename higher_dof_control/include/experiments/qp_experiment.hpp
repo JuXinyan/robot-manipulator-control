@@ -18,10 +18,10 @@ struct QpExperimentConfig : ExperimentConfig {
         ellipse_shift_distances = Eigen::Vector3d(-0.08, -0.05, 0.16);
         ellipse_rotation_degrees = Eigen::Vector3d(15.0, 60.0, 15.0);
     }
-    Eigen::Vector3d position_kp = Eigen::Vector3d(4500.0, 4500.0, 4500.0);
-    Eigen::Vector3d position_kd = Eigen::Vector3d(500.0, 500.0, 500.0);
+    Eigen::Vector3d position_kp = Eigen::Vector3d(300.0, 300.0, 300.0);
+    Eigen::Vector3d position_kd = Eigen::Vector3d(50.0, 50.0, 50.0);
 
-    double centering_gain = 2.0;
+    double centering_gain = 10.0;
     double nullspace_damping = 0.1;
     double moore_penrose_relative_tolerance = 1e-4;
     double damped_least_squares_damping_factor = 0.3;

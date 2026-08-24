@@ -66,6 +66,16 @@ void RedundancyExperiment::writeLogHeader()
          ++index) {
         log_file_ << ",current_q" << index + 1;
     }
+    for (Eigen::Index index = 0;
+         index < joint_limits_.position.lower.size();
+         ++index) {
+        log_file_ << ",current_dq" << index + 1;
+    }
+    for (Eigen::Index index = 0;
+         index < joint_limits_.position.lower.size();
+         ++index) {
+        log_file_ << ",current_ddq" << index + 1;
+    }
     for (int index = 0; index < 3; ++index) {
         log_file_ << ",cartesian_target" << index + 1;
     }
@@ -142,6 +152,8 @@ void RedundancyExperiment::onControlStep(double simulation_time)
 void RedundancyExperiment::onFrame(double simulation_time)
 {
     const Eigen::VectorXd q = robot_.q();
+    const Eigen::VectorXd dq = robot_.dq();
+    const Eigen::VectorXd ddq = robot_.ddq();
 
     const auto kinematics =robot_.evaluateKinematics(q);
 
@@ -170,6 +182,12 @@ void RedundancyExperiment::onFrame(double simulation_time)
     }
     for (Eigen::Index index = 0; index < q.size(); ++index) {
         log_file_ << "," << q(index);
+    }
+    for (Eigen::Index index = 0; index < dq.size(); ++index) {
+        log_file_ << "," << dq(index);
+    }
+    for (Eigen::Index index = 0; index < ddq.size(); ++index) {
+        log_file_ << "," << ddq(index);
     }
     for (int index = 0; index < 3; ++index) {
         log_file_ << "," << cartesian_target(index);
