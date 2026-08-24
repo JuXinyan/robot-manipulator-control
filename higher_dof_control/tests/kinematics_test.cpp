@@ -129,11 +129,12 @@ int main(int argc, const char** argv) {
   d = mj_makeData(m);
 
   // Robot Preparations
-  Fr3Mujoco robot(m, d);
-  Fr3Mujoco::JointVector kp, kd;
+  fr3::Fr3Mujoco robot(m, d);
+  const Eigen::Index joint_count = robot.q().size();
+  Eigen::VectorXd kp(joint_count), kd(joint_count);
   kp << 4500, 4500, 3500, 3500, 2000, 2000, 2000;
   kd << 450, 450, 350, 350, 200, 200, 200;
-  Fr3Mujoco::JointVector qvel_ref = Fr3Mujoco::JointVector::Zero();
+  Eigen::VectorXd qvel_ref = Eigen::VectorXd::Zero(joint_count);
 
   // init GLFW
   if (!glfwInit()) {
@@ -168,7 +169,7 @@ int main(int argc, const char** argv) {
   // Initialize figure object
   mju_strncpy(fig.title, "Joint Positions", sizeof(fig.title));
   mju_strncpy(fig.xlabel, "Time [s]", sizeof(fig.xlabel));
-  for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+  for (Eigen::Index i = 0; i < joint_count; ++i){
     std::string joint_name = "q" + std::to_string(i + 1);
     mju_strncpy(fig.linename[i], joint_name.c_str(), sizeof(fig.linename[i]));
   }
@@ -181,8 +182,8 @@ int main(int argc, const char** argv) {
   mju_strncpy(fig.yformat, "%.3f", sizeof(fig.yformat));
   fig.flg_symmetric = 0;
 
-  // Fr3Mujoco::JointVector q_home= robot.q();
-  Fr3Mujoco::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853);
+  Eigen::VectorXd q_home(joint_count);
+  q_home << 0, 0, 0, -1.57079, 0, 1.57079, -0.7853;
   // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
 
   // Set initial position as home position
@@ -190,7 +191,7 @@ int main(int argc, const char** argv) {
 
   // ====================================================================
   // Test FK
-  Eigen::Matrix4d T_fk = robot.forwardKinematics(q_home);
+  Eigen::Matrix4d T_fk = robot.evaluateKinematics(q_home).T_ee;
   // std::cout << "FK ee position:\n"
   //       << T_fk.block<3, 1>(0, 3) << '\n';
 
@@ -208,8 +209,8 @@ int main(int argc, const char** argv) {
 
   // ====================================================================
   // Test Position Jacobian
-  Fr3Mujoco::CartesianJacobian cartesian_jacob =
-    robot.cartesianJacobian(q_home);
+  const Eigen::MatrixXd cartesian_jacob =
+    robot.evaluateKinematics(q_home).cartesian_jacobian;
 
 // std::cout << "Computed Cartesian Jacobian:\n"
 //           << cartesian_jacob << '\n';
@@ -274,19 +275,19 @@ int main(int argc, const char** argv) {
     while (d->time - simstart < 1.0/60.0) {
       mj_step1(m, d);
 
-      Fr3Mujoco::JointVector q_curr = robot.q();
-      Fr3Mujoco::JointVector q_bias_compensation = robot.biasCompensation();
+      const Eigen::VectorXd q_curr = robot.q();
+      const Eigen::VectorXd q_bias_compensation = robot.biasCompensation();
 
       // TODO Change to last xx points before shut down
       if (plot_point < mjMAXLINEPNT){
-        for (int i = 0; i < Fr3Mujoco::kDof; ++ i){
+        for (Eigen::Index i = 0; i < joint_count; ++i){
             fig.linedata[i][2 * plot_point] = d->time;
             fig.linedata[i][2 * plot_point + 1] = q_curr(i);
           }
         plot_point ++;
       }
       
-      Fr3Mujoco::JointVector torque = kp.cwiseProduct(q_home - q_curr)
+      Eigen::VectorXd torque = kp.cwiseProduct(q_home - q_curr)
                                       + kd.cwiseProduct(qvel_ref - robot.dq())
                                       + robot.biasCompensation();
       robot.setTorque(torque);
@@ -315,7 +316,7 @@ int main(int argc, const char** argv) {
   glfwSetWindowSize(window, 1000, 650);
   glfwSetWindowTitle(window, "FR3 Joint Positions");
   // get analytical windows viewport
-  for (int i = 0; i < Fr3Mujoco::kDof; ++i) {
+  for (Eigen::Index i = 0; i < joint_count; ++i) {
     fig.linepnt[i] = plot_point;
   }
 

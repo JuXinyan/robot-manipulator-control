@@ -2,7 +2,7 @@
 #include <Eigen/Dense>
 #include <cassert>
 
-namespace linalg{
+namespace math::linalg{
 
 inline Eigen::MatrixXd pseudoInverse(const Eigen::MatrixXd& matrix, const double moore_penrose_relative_tolerance){
     assert(moore_penrose_relative_tolerance >= 0.0);
@@ -60,4 +60,4 @@ inline Eigen::MatrixXd dampedPseudoInverse(const Eigen::MatrixXd& matrix, const 
     return damped_pseudo_inverse_matrix;
 }
 
-} // namespace linalg
+} // namespace math::linalg

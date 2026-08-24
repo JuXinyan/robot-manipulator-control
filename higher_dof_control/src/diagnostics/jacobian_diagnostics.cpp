@@ -3,20 +3,18 @@
 
 #include <Eigen/Dense>
 
-#include "math/linear_algebra.hpp"
-#include "fr3/fr3_types.hpp"
-#include "fr3/jacobian_diagnostics.hpp"
+#include "diagnostics/jacobian_diagnostics.hpp"
 
 namespace diagnostics{
 
 JacobianDiagnostics analyzeJacobian(
-    Eigen::Ref<const Eigen::Matrix<double, Eigen::Dynamic, fr3::kDof>> J,
+    const Eigen::Ref<const Eigen::MatrixXd>& jacobian,
     const double moore_penrose_relative_tolerance
 ){
     assert(moore_penrose_relative_tolerance >= 0.0);
 
     JacobianDiagnostics diagnostics;
-    Eigen::JacobiSVD<Eigen::MatrixXd> svd(J);
+    Eigen::JacobiSVD<Eigen::MatrixXd> svd(jacobian);
 
     const auto& singular_values = svd.singularValues();
 

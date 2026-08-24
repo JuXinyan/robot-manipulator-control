@@ -3,13 +3,13 @@
 
 #include "math/so3.hpp"
 
-namespace se3{
+namespace math::se3{
 
 using ScrewAxis = Eigen::Matrix<double, 6, 1>;
 
-inline Eigen::Matrix4d hat(const se3::ScrewAxis& screwAxis){
+inline Eigen::Matrix4d hat(const ScrewAxis& screwAxis){
     Eigen::Matrix4d se3_hat_matrix = Eigen::Matrix4d::Zero();
-    se3_hat_matrix.block<3, 3>(0, 0) = so3::hat(screwAxis.head<3>());
+    se3_hat_matrix.block<3, 3>(0, 0) = math::so3::hat(screwAxis.head<3>());
     se3_hat_matrix.block<3, 1>(0, 3) = screwAxis.tail<3>();
     return se3_hat_matrix;
 }
@@ -23,9 +23,9 @@ inline Eigen::Matrix4d exp(const ScrewAxis& screw_axis, double theta){
     const Eigen::Vector3d v = screw_axis.tail<3>();
     assert(std::abs(omega.norm() - 1.0) < 1e-6);
 
-    const Eigen::Matrix3d omega_hat = so3::hat(omega);
+    const Eigen::Matrix3d omega_hat = math::so3::hat(omega);
 
-    const Eigen::Matrix3d R = so3::exp(omega, theta);
+    const Eigen::Matrix3d R = math::so3::exp(omega, theta);
     Eigen::Matrix3d G = Eigen::Matrix3d::Identity() * theta
                         + (1 - std::cos(theta)) * omega_hat
                         + (theta - std::sin(theta)) * omega_hat * omega_hat;
@@ -36,4 +36,4 @@ inline Eigen::Matrix4d exp(const ScrewAxis& screw_axis, double theta){
     return T;
 }
 
-} // namespace se3
+} // namespace math::se3

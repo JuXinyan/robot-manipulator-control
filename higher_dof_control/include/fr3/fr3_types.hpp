@@ -2,11 +2,13 @@
 #include <Eigen/Dense>
 
 namespace fr3{
-    inline constexpr int kDof = 7;
-    using JointVector = Eigen::Matrix<double, kDof, 1>;
-    using CartesianJacobian = Eigen::Matrix<double, 6, kDof>;
-    using PositionJacobian = Eigen::Matrix<double, 3, kDof>;
-    using AngularJacobian = Eigen::Matrix<double, 3, kDof>;
+    using JointVector = Eigen::VectorXd;
+    using CartesianJacobian =
+        Eigen::Matrix<double, 6, Eigen::Dynamic>;
+    using PositionJacobian =
+        Eigen::Matrix<double, 3, Eigen::Dynamic>;
+    using AngularJacobian =
+        Eigen::Matrix<double, 3, Eigen::Dynamic>;
     struct JointLimits{
         JointVector lower;
         JointVector upper;

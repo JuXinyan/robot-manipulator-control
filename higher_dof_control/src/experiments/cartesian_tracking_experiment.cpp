@@ -44,8 +44,8 @@ void CartesianTrackingExperiment::onControlStep(
     double simulation_time
 )
 {
-    const fr3::JointVector q = robot_.q();
-    const fr3::JointVector dq = robot_.dq();
+    const Eigen::VectorXd q = robot_.q();
+    const Eigen::VectorXd dq = robot_.dq();
 
     const auto trajectory_reference = trajectory_.sample(simulation_time);
     const Eigen::Vector3d desired_position = trajectory_reference.position;
@@ -53,9 +53,12 @@ void CartesianTrackingExperiment::onControlStep(
 
     const auto kinematics = robot_.evaluateKinematics(q);
 
-    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
-    const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
-    const fr3::AngularJacobian angular_jacobian = cartesian_jacobian.topRows<3>();
+    const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
+        kinematics.cartesian_jacobian;
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
+        cartesian_jacobian.bottomRows<3>();
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> angular_jacobian =
+        cartesian_jacobian.topRows<3>();
 
     const Eigen::Matrix4d transformation = kinematics.T_ee;
     const Eigen::Vector3d position = transformation.block<3, 1>(0, 3);
@@ -77,14 +80,16 @@ void CartesianTrackingExperiment::onControlStep(
 
 void CartesianTrackingExperiment::onFrame(double simulation_time)
 {
-    const fr3::JointVector q = robot_.q();
-    const fr3::JointVector dq = robot_.dq();
+    const Eigen::VectorXd q = robot_.q();
+    const Eigen::VectorXd dq = robot_.dq();
 
     const Eigen::Vector3d desired_position = trajectory_.sample(simulation_time).position;
 
     const auto kinematics = robot_.evaluateKinematics(q);
-    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
-    const fr3::AngularJacobian angular_jacobian = cartesian_jacobian.topRows<3>();
+    const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
+        kinematics.cartesian_jacobian;
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> angular_jacobian =
+        cartesian_jacobian.topRows<3>();
 
     const Eigen::Matrix4d transformation = kinematics.T_ee;
     const Eigen::Vector3d actual_position = transformation.block<3, 1>(0, 3);
@@ -92,7 +97,7 @@ void CartesianTrackingExperiment::onFrame(double simulation_time)
 
     const Eigen::Vector3d actual_angular_velocity = angular_jacobian * dq;
 
-    const Eigen::Vector3d orientation_error = so3::vee(
+    const Eigen::Vector3d orientation_error = math::so3::vee(
         0.5 * (desired_orientation_ * actual_orientation.transpose()
         - actual_orientation * desired_orientation_.transpose()));
 

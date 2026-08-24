@@ -72,10 +72,11 @@ int main()
         for (const experiments::RedundancyMode redundancy_mode : experiment_modes) {
             experiments::RedundancyExperimentConfig config;
 
-            config.home_configuration = fr3::JointVector(
+            config.home_configuration.resize(7);
+            config.home_configuration <<
                 0.0, 0.0, 0.0,
                 -1.57079, 0.0, 1.57079,
-                -0.7853);
+                -0.7853;
             config.redundancy_mode = redundancy_mode;
             config.log_path = log_directory / redundancyLogFilename(redundancy_mode);
 

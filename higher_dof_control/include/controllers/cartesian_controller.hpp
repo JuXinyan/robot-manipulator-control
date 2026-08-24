@@ -1,20 +1,21 @@
 #pragma once
 #include <Eigen/Dense>
-#include "fr3/fr3_types.hpp"
 
-namespace fr3{
+namespace controllers{
 
 class CartesianPositionController{
 public:
     CartesianPositionController(
         const Eigen::Matrix3d& stiffness,
         const Eigen::Matrix3d& damping);
-    JointVector computeTaskTorque(
+    Eigen::VectorXd computeTaskTorque(
         const Eigen::Vector3d& desired_position,
         const Eigen::Vector3d& desired_velocity,
         const Eigen::Vector3d& current_position,
         const Eigen::Vector3d& current_velocity,
-        const PositionJacobian& position_jacobian
+        const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& position_jacobian
     ) const;
 
 private:
@@ -29,12 +30,14 @@ public:
         const Eigen::Matrix3d& orientation_stiffness,
         const Eigen::Matrix3d& orientation_damping);
 
-    JointVector computeTaskTorque(
+    Eigen::VectorXd computeTaskTorque(
         const Eigen::Matrix3d& desired_orientation,
         const Eigen::Vector3d& desired_angular_velocity,
         const Eigen::Matrix3d& current_orientation,
         const Eigen::Vector3d& current_angular_velocity,
-        const AngularJacobian& angular_jacobian
+        const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& angular_jacobian
     ) const;
 
 private:
@@ -50,7 +53,7 @@ public:
         const Eigen::Matrix3d& orientation_stiffness,
         const Eigen::Matrix3d& orientation_damping);
 
-    JointVector computeTaskTorque(
+    Eigen::VectorXd computeTaskTorque(
         const Eigen::Vector3d& desired_position,
         const Eigen::Vector3d& desired_velocity,
         const Eigen::Vector3d& current_position,
@@ -61,8 +64,12 @@ public:
         const Eigen::Matrix3d& current_orientation,
         const Eigen::Vector3d& current_angular_velocity,
 
-        const PositionJacobian& position_jacobian,
-        const AngularJacobian& angular_jacobian
+        const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& position_jacobian,
+        const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& angular_jacobian
     ) const;
 
 private:
@@ -73,4 +80,4 @@ private:
     Eigen::Matrix3d orientation_damping_;
 };
 
-}// fr3 namespace
+}// namespace controllers

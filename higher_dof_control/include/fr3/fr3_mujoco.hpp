@@ -2,6 +2,7 @@
 #include <mujoco/mujoco.h>
 #include <Eigen/Dense>
 #include <array>
+#include <cstddef>
 
 #include "fr3/fr3_types.hpp"
 #include "math/se3.hpp"
@@ -10,6 +11,8 @@ namespace fr3{
 
 class Fr3Mujoco{
 public:
+    static constexpr std::size_t kDof = 7;
+
     Fr3Mujoco(const mjModel* model, mjData* data);
 
     // Data Structures
@@ -26,6 +29,7 @@ public:
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
     Eigen::Matrix3d eeOrientation() const;
+    Eigen::MatrixXd massMatrix() const;
 
     // Sets
     void setTorque(const JointVector& joint_torque);
@@ -35,8 +39,9 @@ public:
     KinematicsResult evaluateKinematics(const JointVector& joint_pos) const;
 
 private:
-    using ScrewAxes = std::array<se3::ScrewAxis, kDof>;
-    using SpatialJacobian = Eigen::Matrix<double, 6, kDof>;
+    using ScrewAxes = std::array<math::se3::ScrewAxis, kDof>;
+    using SpatialJacobian =
+        Eigen::Matrix<double, 6, Eigen::Dynamic>;
 
     const mjModel* model_;
     mjData* data_;

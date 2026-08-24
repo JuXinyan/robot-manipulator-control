@@ -12,9 +12,10 @@ find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
 # ==== library0: robot_control_core
 add_library(robot_control_core
     src/trajectory/cartesian_trajectory.cpp
-    src/fr3/cartesian_controller.cpp
-    src/fr3/redundancy.cpp
-    src/fr3/jacobian_diagnostics.cpp
+    src/controllers/cartesian_controller.cpp
+    src/kinematics/nullspace.cpp
+    src/diagnostics/jacobian_diagnostics.cpp
+    src/objectives/joint_objectives.cpp
 )
 target_include_directories(robot_control_core
     PUBLIC

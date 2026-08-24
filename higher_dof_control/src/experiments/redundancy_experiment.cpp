@@ -2,8 +2,9 @@
 
 #include <utility>
 
-#include "fr3/redundancy.hpp"
-#include "fr3/jacobian_diagnostics.hpp"
+#include "kinematics/nullspace.hpp"
+#include "objectives/joint_objectives.hpp"
+#include "diagnostics/jacobian_diagnostics.hpp"
 
 namespace experiments {
 
@@ -60,7 +61,9 @@ void RedundancyExperiment::writeLogHeader()
             log_file_ << ",T_" << row << column;
         }
     }
-    for (int index = 0; index < fr3::kDof; ++index) {
+    for (Eigen::Index index = 0;
+         index < joint_limits_.lower.size();
+         ++index) {
         log_file_ << ",current_q" << index + 1;
     }
     for (int index = 0; index < 3; ++index) {
@@ -75,8 +78,8 @@ void RedundancyExperiment::writeLogHeader()
 
 void RedundancyExperiment::onControlStep(double simulation_time)
 {
-    const fr3::JointVector q = robot_.q();
-    const fr3::JointVector dq = robot_.dq();
+    const Eigen::VectorXd q = robot_.q();
+    const Eigen::VectorXd dq = robot_.dq();
 
     const auto trajectory_reference = trajectory_.sample(simulation_time);
     const Eigen::Vector3d desired_position = trajectory_reference.position;
@@ -85,14 +88,16 @@ void RedundancyExperiment::onControlStep(double simulation_time)
     const auto kinematics = robot_.evaluateKinematics(q);
 
     const Eigen::Matrix4d transformation = kinematics.T_ee;
-    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
-    const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
+    const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
+        kinematics.cartesian_jacobian;
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
+        cartesian_jacobian.bottomRows<3>();
 
     const Eigen::Vector3d position = transformation.block<3, 1>(0, 3);
     const Eigen::Vector3d velocity = position_jacobian * dq;
 
-    fr3::JointVector nullspace_torque = fr3::JointVector::Zero();
-    Eigen::Matrix<double, fr3::kDof, fr3::kDof> null_space_projector;
+    Eigen::VectorXd nullspace_torque = Eigen::VectorXd::Zero(q.size());
+    Eigen::MatrixXd null_space_projector;
 
     switch (config_.redundancy_mode){
         case experiments::RedundancyMode::Disabled:
@@ -100,20 +105,25 @@ void RedundancyExperiment::onControlStep(double simulation_time)
 
         case experiments::RedundancyMode::MoorePenrose:
         case experiments::RedundancyMode::DampedLeastSquares:{
-            const fr3::JointVector gradient =
-                redundancy::jointCenteringCostGradient(q, joint_limits_);
+            const Eigen::VectorXd gradient =
+                objectives::jointCenteringCostGradient(
+                    q,
+                    joint_limits_.lower,
+                    joint_limits_.upper
+                );
             if (config_.redundancy_mode == experiments::RedundancyMode::MoorePenrose) {
-                null_space_projector = redundancy::nullSpaceProjector(
+                null_space_projector = kinematics::nullSpaceProjector(
                                 position_jacobian,
                                 config_.moore_penrose_relative_tolerance);
             }
             else {
-                null_space_projector = redundancy::dampedNullSpaceProjector(
+                null_space_projector = kinematics::dampedNullSpaceProjector(
                                 position_jacobian,
                                 config_.damped_least_squares_damping_factor);
             }
-            const fr3::JointVector secondary_torque = -config_.centering_gain * gradient
-                                                    -config_.nullspace_damping * dq;
+            const Eigen::VectorXd secondary_torque =
+                -config_.centering_gain * gradient
+                - config_.nullspace_damping * dq;
             nullspace_torque = null_space_projector.transpose() * secondary_torque;
 
             break;
@@ -131,17 +141,23 @@ void RedundancyExperiment::onControlStep(double simulation_time)
 
 void RedundancyExperiment::onFrame(double simulation_time)
 {
-    const fr3::JointVector q = robot_.q();
+    const Eigen::VectorXd q = robot_.q();
 
     const auto kinematics =robot_.evaluateKinematics(q);
 
     const Eigen::Vector3d cartesian_target = trajectory_.sample(simulation_time).position;
 
     const double centering_cost =
-        redundancy::jointCenteringCost(q, joint_limits_);
+        objectives::jointCenteringCost(
+            q,
+            joint_limits_.lower,
+            joint_limits_.upper
+        );
 
-    const fr3::CartesianJacobian cartesian_jacobian = kinematics.cartesian_jacobian;
-    const fr3::PositionJacobian position_jacobian = cartesian_jacobian.bottomRows<3>();
+    const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
+        kinematics.cartesian_jacobian;
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
+        cartesian_jacobian.bottomRows<3>();
     const diagnostics::JacobianDiagnostics jacobian_diagnostics = 
         diagnostics::analyzeJacobian(position_jacobian,
                     config_.moore_penrose_relative_tolerance);
@@ -152,7 +168,7 @@ void RedundancyExperiment::onFrame(double simulation_time)
             log_file_ << "," << kinematics.T_ee(row, column);
         }
     }
-    for (int index = 0; index < fr3::kDof; ++index) {
+    for (Eigen::Index index = 0; index < q.size(); ++index) {
         log_file_ << "," << q(index);
     }
     for (int index = 0; index < 3; ++index) {

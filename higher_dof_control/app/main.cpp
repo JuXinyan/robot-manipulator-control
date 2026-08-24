@@ -44,8 +44,9 @@ int main()
 
         experiments::CartesianTrackingConfig config;
 
-        config.home_configuration = fr3::JointVector(0.0, 0.0, 0.0,
-                                  -1.57079, 0.0, 1.57079, -0.7853);
+        config.home_configuration.resize(7);
+        config.home_configuration <<
+            0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853;
 
         config.position_log_path = project_root / "logs" / "data_position.csv";
         config.orientation_log_path = project_root / "logs" / "data_orientation.csv";

@@ -33,8 +33,8 @@ int main(int argc, const char** argv) {
     fr3::Fr3Mujoco robot(m, d);
 
     // Set home position as current position
-    // fr3::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.7853); // official home
-    fr3::JointVector q_home(0, 0, 0, -1.57079, 0, 1.57079, -0.1);
+    fr3::JointVector q_home(7);
+    q_home << 0, 0, 0, -1.57079, 0, 1.57079, -0.1;
     robot.setPosition(q_home);
     fr3::Fr3Mujoco::KinematicsResult home_kinematics = robot.evaluateKinematics(q_home);
     fr3::CartesianJacobian J_c_home = home_kinematics.cartesian_jacobian;

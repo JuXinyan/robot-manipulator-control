@@ -4,7 +4,7 @@
 
 #include <Eigen/Dense>
 
-namespace so3{
+namespace math::so3{
 
 // skew-symmetric matrix
 inline Eigen::Matrix3d hat(const Eigen::Vector3d& vector){
@@ -38,4 +38,4 @@ inline Eigen::Matrix3d exp(const Eigen::Vector3d& omega, const double theta){
     return R;
 }
 
-} // namespace so3
+} // namespace math::so3

@@ -4,19 +4,29 @@
 #include <filesystem>
 #include <fstream>
 #include <vector>
+#include <numbers>
 
 #include <Eigen/Core>
 #include <mujoco/mujoco.h>
 
 #include "trajectory/cartesian_trajectory.hpp"
 #include "fr3/fr3_mujoco.hpp"
-#include "fr3/fr3_types.hpp"
 
 namespace experiments {
 
+struct ExperimentConfig {
+    Eigen::VectorXd home_configuration;
+
+    double angular_frequency = 70.0 / 180.0 * std::numbers::pi;
+
+    Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.05, 0.01);
+    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.08, -0.01, -0.02);
+    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(15.0, 20.0, 0.0);
+};
+
 trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     fr3::Fr3Mujoco& robot,
-    const fr3::JointVector& home_configuration,
+    const Eigen::VectorXd& home_configuration,
     double angular_frequency,
     const Eigen::Vector2d& ellipse_axes_length,
     const Eigen::Vector3d& ellipse_shift_distances,

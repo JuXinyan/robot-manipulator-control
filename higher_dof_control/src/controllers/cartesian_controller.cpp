@@ -1,7 +1,7 @@
-#include "fr3/cartesian_controller.hpp"
+#include "controllers/cartesian_controller.hpp"
 #include "math/so3.hpp"
 
-namespace fr3{
+namespace controllers{
 
 CartesianPositionController::CartesianPositionController(
         const Eigen::Matrix3d& stiffness,
@@ -11,18 +11,20 @@ CartesianPositionController::CartesianPositionController(
       damping_(damping){
     }
 
-JointVector CartesianPositionController::computeTaskTorque(
+Eigen::VectorXd CartesianPositionController::computeTaskTorque(
     const Eigen::Vector3d& desired_position,
     const Eigen::Vector3d& desired_velocity,
     const Eigen::Vector3d& current_position,
     const Eigen::Vector3d& current_velocity,
-    const PositionJacobian& position_jacobian
+    const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& position_jacobian
 ) const{
     Eigen::Vector3d position_error = desired_position - current_position;
     Eigen::Vector3d velocity_error = desired_velocity - current_velocity;
 
     Eigen::Vector3d cartesian_force = stiffness_ * position_error + damping_ * velocity_error;
-    JointVector task_torque = position_jacobian.transpose() * cartesian_force;
+    Eigen::VectorXd task_torque = position_jacobian.transpose() * cartesian_force;
     return task_torque;
 }
 
@@ -40,7 +42,7 @@ CartesianController::CartesianController(
 
       }
 
-JointVector CartesianController::computeTaskTorque(
+Eigen::VectorXd CartesianController::computeTaskTorque(
     const Eigen::Vector3d& desired_position,
     const Eigen::Vector3d& desired_velocity,
     const Eigen::Vector3d& current_position,
@@ -51,17 +53,21 @@ JointVector CartesianController::computeTaskTorque(
     const Eigen::Matrix3d& current_orientation,
     const Eigen::Vector3d& current_angular_velocity,
 
-    const PositionJacobian& position_jacobian,
-    const AngularJacobian& angular_jacobian
+    const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& position_jacobian,
+    const Eigen::Ref<
+                const Eigen::Matrix<double, 3, Eigen::Dynamic>
+                >& angular_jacobian
 )const {
     Eigen::Vector3d position_error = desired_position - current_position;
     Eigen::Vector3d velocity_error = desired_velocity - current_velocity;
 
     Eigen::Vector3d cartesian_force = stiffness_ * position_error + damping_ * velocity_error;
-    JointVector task_torque = position_jacobian.transpose() * cartesian_force;
+    Eigen::VectorXd task_torque = position_jacobian.transpose() * cartesian_force;
 
     Eigen::Vector3d orientation_error = 
-        so3::vee(0.5 *(desired_orientation * current_orientation.transpose() - 
+        math::so3::vee(0.5 *(desired_orientation * current_orientation.transpose() -
             current_orientation * desired_orientation.transpose()));
     Eigen::Vector3d angular_velocity_error = 
         desired_angular_velocity - current_angular_velocity;

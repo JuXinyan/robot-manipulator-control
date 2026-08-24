@@ -18,7 +18,7 @@ Fr3Mujoco::Fr3Mujoco(const mjModel* model, mjData* data)
         throw std::invalid_argument("Input pointer shouldn't be nullptr!");
     }
 
-    for (int i = 0; i < kDof; i ++){
+    for (std::size_t i = 0; i < kDof; ++i){
         std::string joint_name = "fr3_joint" + std::to_string(i + 1);
 
         int current_joint_id = mj_name2id(model_, mjOBJ_JOINT, joint_name.c_str());
@@ -69,7 +69,7 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
     Eigen::Vector3d position = T.block<3, 1>(0, 3);
 
     adjoint.block<3, 3>(0, 0) = R;
-    adjoint.block<3, 3>(3, 0) = so3::hat(position) * R;
+    adjoint.block<3, 3>(3, 0) = math::so3::hat(position) * R;
     adjoint.block<3, 3>(3, 3) = R;
     return adjoint;
 }
@@ -77,7 +77,9 @@ Eigen::Matrix<double, 6, 6> Fr3Mujoco::adjointMatrix(const Eigen::Matrix4d& T){
 // Get joint limits
 JointLimits Fr3Mujoco::jointLimits() const{
     JointLimits joint_limits;
-    for (int i = 0; i < kDof; i ++){
+    joint_limits.lower.resize(kDof);
+    joint_limits.upper.resize(kDof);
+    for (std::size_t i = 0; i < kDof; ++i){
         joint_limits.lower(i) = model_->jnt_range[2 * joint_ids_[i]];
         joint_limits.upper(i) = model_->jnt_range[2 * joint_ids_[i] + 1];
     }
@@ -89,8 +91,8 @@ JointLimits Fr3Mujoco::jointLimits() const{
 
 // Get pos
 JointVector Fr3Mujoco::q() const{
-    JointVector q;
-    for (int i = 0; i < kDof; i ++){
+    JointVector q(kDof);
+    for (std::size_t i = 0; i < kDof; ++i){
         q(i) = data_->qpos[qpos_adr_[i]];
     }
     return q;
@@ -98,8 +100,8 @@ JointVector Fr3Mujoco::q() const{
 
 // Get vel
 JointVector Fr3Mujoco::dq() const{
-    JointVector dq;
-    for (int i = 0; i < kDof; i ++){
+    JointVector dq(kDof);
+    for (std::size_t i = 0; i < kDof; ++i){
         dq(i) = data_->qvel[dof_adr_[i]];
     }
     return dq;
@@ -107,8 +109,8 @@ JointVector Fr3Mujoco::dq() const{
 
 // Get bias torque compensation
 JointVector Fr3Mujoco::biasCompensation() const{
-    JointVector torque;
-    for (int i = 0; i < kDof; i ++){
+    JointVector torque(kDof);
+    for (std::size_t i = 0; i < kDof; ++i){
         torque(i) = data_->qfrc_bias[dof_adr_[i]];
     }
     return torque;
@@ -130,12 +132,33 @@ Eigen::Matrix3d Fr3Mujoco::eeOrientation()const{
     return ee_orient;
 }
 
+// Get mass matrix
+Eigen::MatrixXd Fr3Mujoco::massMatrix() const
+{
+    using RowMajorMatrix =
+        Eigen::Matrix<mjtNum, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
+    RowMajorMatrix full_mass_matrix(model_->nv, model_->nv);
+    mj_fullM(model_, data_, full_mass_matrix.data());
+
+    Eigen::MatrixXd mass_matrix(kDof, kDof);
+
+    for (std::size_t row = 0; row < kDof; ++row) {
+        for (std::size_t column = 0; column < kDof; ++column) {
+            mass_matrix(row, column) =
+                full_mass_matrix(dof_adr_[row], dof_adr_[column]);
+        }
+    }
+
+    return mass_matrix;
+}
+
 // Compute zero configuration
 Fr3Mujoco::ZeroConfiguration Fr3Mujoco::buildZeroConfiguration() const{
     ZeroConfiguration zeroConfigResult;
     Eigen::Matrix4d T_cumulative = Eigen::Matrix4d::Identity();
     
-    for (int i = 0; i < kDof; i ++){
+    for (std::size_t i = 0; i < kDof; ++i){
         std::string link_name = "fr3_link" + std::to_string(i + 1);
         int link_id = mj_name2id(model_, mjOBJ_BODY, link_name.c_str());
         if (link_id == -1) {
@@ -161,7 +184,7 @@ Fr3Mujoco::ZeroConfiguration Fr3Mujoco::buildZeroConfiguration() const{
 Fr3Mujoco::ScrewAxes Fr3Mujoco::buildScrewAxes() const{
     ScrewAxes screwAxes;
 
-    for (int i = 0; i < kDof; i ++){
+    for (std::size_t i = 0; i < kDof; ++i){
         // read from zero-configuration
         Eigen::Matrix3d R_base_body = zero_config_.T_base_body[i].block<3, 3>(0, 0);
         Eigen::Vector3d p_base_body = zero_config_.T_base_body[i].block<3, 1>(0, 3);
@@ -182,28 +205,37 @@ Fr3Mujoco::ScrewAxes Fr3Mujoco::buildScrewAxes() const{
 
 // Set torque
 void Fr3Mujoco::setTorque(const JointVector& joint_torque){
-    for (int i = 0; i < kDof; i++){
+    if (joint_torque.size() != static_cast<Eigen::Index>(kDof)) {
+        throw std::invalid_argument("FR3 torque vector must contain 7 elements.");
+    }
+    for (std::size_t i = 0; i < kDof; ++i){
         data_->ctrl[actuator_ids_[i]] = joint_torque[i];
     }
 }
 
 // Set (initial) position
 void Fr3Mujoco::setPosition(const JointVector& joint_pos){
-    for (int i = 0; i < kDof; i++){
+    if (joint_pos.size() != static_cast<Eigen::Index>(kDof)) {
+        throw std::invalid_argument("FR3 position vector must contain 7 elements.");
+    }
+    for (std::size_t i = 0; i < kDof; ++i){
         data_->qpos[qpos_adr_[i]] = joint_pos[i];
     }
 }
 
 // PoE kinematics evaluation (private)
 Fr3Mujoco::PoEKinematicsResult Fr3Mujoco::computePoEKinematics(const JointVector& joint_pos) const{
+    if (joint_pos.size() != static_cast<Eigen::Index>(kDof)) {
+        throw std::invalid_argument("FR3 position vector must contain 7 elements.");
+    }
     PoEKinematicsResult poe_result;
 
     Eigen::Matrix4d T_prefix = Eigen::Matrix4d::Identity();
-    SpatialJacobian J_s;
+    SpatialJacobian J_s(6, kDof);
 
-    for (int i = 0; i < kDof; ++ i){
+    for (std::size_t i = 0; i < kDof; ++i){
         J_s.col(i) = adjointMatrix(T_prefix) * screw_axes_[i];
-        T_prefix = T_prefix * se3::exp(screw_axes_[i], joint_pos(i));
+        T_prefix = T_prefix * math::se3::exp(screw_axes_[i], joint_pos(i));
     }
     Eigen::Matrix4d T_ee = T_prefix * zero_config_.M;
 
@@ -222,14 +254,15 @@ Fr3Mujoco::KinematicsResult Fr3Mujoco::evaluateKinematics(const JointVector& joi
     kinematics_result.T_ee = poe_result.T_ee;
 
     // cartesian_jacobian
-    CartesianJacobian J_c;
+    CartesianJacobian J_c(6, kDof);
     // J_{c, w} = J_{s, w}
     const SpatialJacobian& J_s = poe_result.spatial_jacobian;
-    J_c.block<3, 7>(0, 0) = J_s.block<3, 7>(0, 0);
+    J_c.topRows<3>() = J_s.topRows<3>();
     // J_{c, v} = J_{s, v} - [p] * J_{s, w}
     Eigen::Vector3d ee_pos = poe_result.T_ee.block<3, 1>(0, 3);
-    PositionJacobian J_p = J_s.block<3, 7>(3, 0) - so3::hat(ee_pos) * J_s.block<3, 7>(0, 0);
-    J_c.block<3, 7>(3, 0) = J_p;
+    PositionJacobian J_p =
+        J_s.bottomRows<3>() - math::so3::hat(ee_pos) * J_s.topRows<3>();
+    J_c.bottomRows<3>() = J_p;
     kinematics_result.cartesian_jacobian = J_c;
 
     return kinematics_result;

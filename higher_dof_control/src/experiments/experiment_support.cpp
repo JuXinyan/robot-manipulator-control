@@ -9,7 +9,7 @@ namespace experiments {
 
 trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     fr3::Fr3Mujoco& robot,
-    const fr3::JointVector& home_configuration,
+    const Eigen::VectorXd& home_configuration,
     double angular_frequency,
     const Eigen::Vector2d& ellipse_axes_length,
     const Eigen::Vector3d& ellipse_shift_distances,
