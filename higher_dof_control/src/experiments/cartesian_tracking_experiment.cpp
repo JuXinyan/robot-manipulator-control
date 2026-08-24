@@ -24,7 +24,9 @@ CartesianTrackingExperiment::CartesianTrackingExperiment(
               config_.ellipse_rotation_degrees)),
       overlay_(trajectory_),
       desired_orientation_(
-          robot_.evaluateKinematics(config_.home_configuration).T_ee.block<3, 3>(0, 0))
+          robot_.evaluateKinematics(
+            config_.home_configuration
+        ).T_ee.block<3, 3>(0, 0))
 {
 }
 

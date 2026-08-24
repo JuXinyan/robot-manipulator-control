@@ -36,11 +36,17 @@ CartesianTrajectoryPoint EllipseTrajectory::sample(double t) const{
         - omega_ * std::sin(omega_ * t), 
         omega_ * std::cos(omega_ * t)
     );
+    Eigen::Vector2d phase_acceleration_vector(
+        -omega_ * omega_ * std::cos(omega_ * t),
+        -omega_ * omega_ * std::sin(omega_ * t)
+    );
     Eigen::Vector3d p_local =  ellipse_shape_matrix_ * phase_vector;
     Eigen::Vector3d p_dot_local = ellipse_shape_matrix_ * phase_rate_vector;
+    Eigen::Vector3d p_ddot_local = ellipse_shape_matrix_ * phase_acceleration_vector;
 
     ref.position = ellipse_center_ + ellipse_orientation_ * p_local;
     ref.velocity = ellipse_orientation_ * p_dot_local;
+    ref.acceleration = ellipse_orientation_ * p_ddot_local;
 
     return ref;
 }

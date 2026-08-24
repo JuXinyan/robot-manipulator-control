@@ -36,4 +36,40 @@ inline Eigen::Matrix4d exp(const ScrewAxis& screw_axis, double theta){
     return T;
 }
 
+inline Eigen::Matrix4d poseToTransform(
+        const Eigen::Vector3d& position,
+        const Eigen::Quaterniond& quaternion)
+{
+    Eigen::Matrix4d transferMatrix = Eigen::Matrix4d::Identity();
+
+    transferMatrix.block<3, 3>(0, 0) = quaternion.normalized().toRotationMatrix();;
+    transferMatrix.block<3, 1>(0, 3) = position;
+
+    return transferMatrix;
+}
+
+inline Eigen::Matrix<double, 6, 6> AdMatrix(const Eigen::Matrix4d& T){
+    Eigen::Matrix<double, 6, 6> Adjoint = Eigen::Matrix<double, 6, 6>::Zero();
+
+    Eigen::Matrix3d R = T.block<3, 3>(0, 0);
+    Eigen::Vector3d position = T.block<3, 1>(0, 3);
+
+    Adjoint.block<3, 3>(0, 0) = R;
+    Adjoint.block<3, 3>(3, 0) = math::so3::hat(position) * R;
+    Adjoint.block<3, 3>(3, 3) = R;
+    return Adjoint;
+}
+
+inline Eigen::Matrix<double, 6, 6> adMatrix(const Eigen::Matrix<double, 6, 1>& V){
+    Eigen::Matrix<double, 6, 6> adjoint = Eigen::Matrix<double, 6, 6>::Zero();
+
+    Eigen::Vector3d w = V.head<3>();
+    Eigen::Vector3d v = V.tail<3>();
+
+    adjoint.block<3, 3>(0, 0) = math::so3::hat(w);
+    adjoint.block<3, 3>(3, 0) = math::so3::hat(v);
+    adjoint.block<3, 3>(3, 3) = math::so3::hat(w);
+    return adjoint;
+}
+
 } // namespace math::se3

@@ -5,7 +5,8 @@ namespace trajectory{
 
 struct CartesianTrajectoryPoint {
     Eigen::Vector3d position;
-    Eigen::Vector3d velocity;};
+    Eigen::Vector3d velocity;
+    Eigen::Vector3d acceleration;};
 
 class EllipseTrajectory{
 public:

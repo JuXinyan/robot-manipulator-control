@@ -10,6 +10,7 @@
 #include "controllers/cartesian_controller.hpp"
 #include "fr3/fr3_mujoco.hpp"
 #include "simulation/simulation_experiment.hpp"
+#include "robot/joint_limits.hpp"
 
 namespace experiments {
 
@@ -65,13 +66,13 @@ private:
 
     RedundancyExperimentConfig config_;
 
+    robot::JointLimits joint_limits_;
+
     controllers::CartesianPositionController controller_;
 
     trajectory::EllipseTrajectory trajectory_;
 
     EllipseTrajectoryOverlay overlay_;
-
-    fr3::JointLimits joint_limits_;
 
     std::ofstream log_file_;
 };

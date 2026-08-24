@@ -9,10 +9,6 @@ namespace fr3{
         Eigen::Matrix<double, 3, Eigen::Dynamic>;
     using AngularJacobian =
         Eigen::Matrix<double, 3, Eigen::Dynamic>;
-    struct JointLimits{
-        JointVector lower;
-        JointVector upper;
-    };
     struct CartesianState{
         Eigen::Vector3d current_cartesian_position;
         Eigen::Vector3d current_cartesian_velocity;

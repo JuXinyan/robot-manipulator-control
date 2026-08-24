@@ -3,9 +3,11 @@
 #include <Eigen/Dense>
 #include <array>
 #include <cstddef>
+#include <optional>
 
 #include "fr3/fr3_types.hpp"
 #include "math/se3.hpp"
+#include "robot/joint_limits.hpp"
 
 namespace fr3{
 
@@ -19,10 +21,12 @@ public:
     struct KinematicsResult {
         Eigen::Matrix4d T_ee;
         CartesianJacobian cartesian_jacobian;
+        std::optional<CartesianJacobian> cartesian_jacobian_dot;
     };
 
     // Gets
-    JointLimits jointLimits() const;
+    [[nodiscard]]
+    robot::JointLimits jointLimits() const;
     JointVector q() const;
     JointVector dq() const;
     JointVector biasCompensation() const;
@@ -30,6 +34,7 @@ public:
     Eigen::Vector3d eePosition() const; 
     Eigen::Matrix3d eeOrientation() const;
     Eigen::MatrixXd massMatrix() const;
+    double timeStep() const;
 
     // Sets
     void setTorque(const JointVector& joint_torque);
@@ -37,6 +42,10 @@ public:
 
     // FK
     KinematicsResult evaluateKinematics(const JointVector& joint_pos) const;
+    KinematicsResult evaluateKinematics(
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
 
 private:
     using ScrewAxes = std::array<math::se3::ScrewAxis, kDof>;
@@ -60,22 +69,21 @@ private:
     struct PoEKinematicsResult {
         Eigen::Matrix4d T_ee;
         SpatialJacobian spatial_jacobian;
+        std::optional<SpatialJacobian> spatial_jacobian_dot;
     };
 
     ZeroConfiguration zero_config_;
     ScrewAxes screw_axes_;
 
-    // Mathematical Helpers
-    static Eigen::Matrix4d poseToTransform(
-        const Eigen::Vector3d& position,
-        const Eigen::Vector4d& quaternion
-    );
-    static Eigen::Matrix<double, 6, 6> adjointMatrix(const Eigen::Matrix4d& T);
-
     // Private Methods
     ZeroConfiguration buildZeroConfiguration() const;
     ScrewAxes buildScrewAxes() const;
     PoEKinematicsResult computePoEKinematics(const JointVector& joint_pos) const;
+    PoEKinematicsResult computePoEKinematics(
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
+
 };
 
 }// fr3 namespace

@@ -5,17 +5,27 @@ project(robot-manipulator-control LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+list(
+    PREPEND
+    CMAKE_PREFIX_PATH
+    "$ENV{HOME}/libraries/osqp/install"
+    "$ENV{HOME}/libraries/osqp-eigen/install"
+)
+
 # find Eigen and MuJoCo
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 find_package(mujoco 3.11.0 EXACT CONFIG REQUIRED)
+find_package(OsqpEigen CONFIG REQUIRED)
 
 # ==== library0: robot_control_core
 add_library(robot_control_core
     src/trajectory/cartesian_trajectory.cpp
     src/controllers/cartesian_controller.cpp
+    src/controllers/inverse_dynamics_qp_controller.cpp
     src/kinematics/nullspace.cpp
     src/diagnostics/jacobian_diagnostics.cpp
     src/objectives/joint_objectives.cpp
+    src/math/osqp_solver.cpp
 )
 target_include_directories(robot_control_core
     PUBLIC
@@ -24,6 +34,7 @@ target_include_directories(robot_control_core
 target_link_libraries(robot_control_core
     PUBLIC
     Eigen3::Eigen
+    OsqpEigen::OsqpEigen
 )
 
 # ==== library1: mujoco_adapter_fr3
@@ -122,6 +133,29 @@ target_link_libraries(fr3_redundancy_demo
 )
 
 target_compile_definitions(fr3_redundancy_demo
+    PRIVATE
+    PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+
+# ============== Executable Program 3 ==============
+add_executable(fr3_qp_demo
+    app/qp_demo.cpp
+    src/experiments/qp_experiment.cpp
+    src/experiments/redundancy_experiment.cpp
+)
+
+target_link_libraries(fr3_qp_demo
+    PRIVATE
+    robot_control_core
+    mujoco_adapter_fr3
+    mujoco_viewer
+    simulation_runner
+    experiment_support
+    mujoco::mujoco
+)
+
+target_compile_definitions(fr3_qp_demo
     PRIVATE
     PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
 )

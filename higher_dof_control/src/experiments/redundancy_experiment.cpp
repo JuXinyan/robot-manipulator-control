@@ -62,7 +62,7 @@ void RedundancyExperiment::writeLogHeader()
         }
     }
     for (Eigen::Index index = 0;
-         index < joint_limits_.lower.size();
+         index < joint_limits_.position.lower.size();
          ++index) {
         log_file_ << ",current_q" << index + 1;
     }
@@ -108,8 +108,8 @@ void RedundancyExperiment::onControlStep(double simulation_time)
             const Eigen::VectorXd gradient =
                 objectives::jointCenteringCostGradient(
                     q,
-                    joint_limits_.lower,
-                    joint_limits_.upper
+                    joint_limits_.position.lower,
+                    joint_limits_.position.upper
                 );
             if (config_.redundancy_mode == experiments::RedundancyMode::MoorePenrose) {
                 null_space_projector = kinematics::nullSpaceProjector(
@@ -150,8 +150,8 @@ void RedundancyExperiment::onFrame(double simulation_time)
     const double centering_cost =
         objectives::jointCenteringCost(
             q,
-            joint_limits_.lower,
-            joint_limits_.upper
+            joint_limits_.position.lower,
+            joint_limits_.position.upper
         );
 
     const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =

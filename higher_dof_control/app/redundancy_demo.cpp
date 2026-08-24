@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <exception>
+#include <stdexcept>
 #include <filesystem>
 #include <iostream>
 
