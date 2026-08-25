@@ -19,8 +19,11 @@ find_package(OsqpEigen CONFIG REQUIRED)
 
 # ==== library0: robot_control_core
 add_library(robot_control_core
+    src/robot/robot_state.cpp
+    src/tasks/cartesian_task.cpp
     src/trajectory/cartesian_trajectory.cpp
     src/controllers/cartesian_controller.cpp
+    src/controllers/joint_acceleration_bounds.cpp
     src/controllers/inverse_dynamics_qp_controller.cpp
     src/kinematics/nullspace.cpp
     src/diagnostics/jacobian_diagnostics.cpp

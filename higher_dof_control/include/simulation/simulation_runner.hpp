@@ -24,9 +24,19 @@ public:
         MujocoViewer& viewer
     );
 
+    SimulationRunner(
+        const mjModel* model,
+        mjData* data
+    );
+
     SimulationRunResult run(
         SimulationExperiment& experiment,
         std::optional<double> duration_seconds = std::nullopt
+    );
+
+    SimulationRunResult runHeadless(
+        SimulationExperiment& experiment,
+        double duration_seconds
     );
 
 private:
@@ -36,7 +46,7 @@ private:
 
     const mjModel* model_;
     mjData* data_;
-    MujocoViewer& viewer_;
+    MujocoViewer* viewer_;
 };
 
 }// namespace simulation

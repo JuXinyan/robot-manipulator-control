@@ -14,17 +14,16 @@ struct QpExperimentConfig : ExperimentConfig {
     {
     }
     Eigen::Vector3d position_kp = Eigen::Vector3d(300.0, 300.0, 300.0);
-    Eigen::Vector3d position_kd = Eigen::Vector3d(50.0, 50.0, 50.0);
+    Eigen::Vector3d position_kd = Eigen::Vector3d(40.0, 40.0, 40.0);
     Eigen::Vector3d orientation_kp = Eigen::Vector3d(300.0, 300.0, 300.0);
-    Eigen::Vector3d orientation_kd = Eigen::Vector3d(30.0, 30.0, 30.0);
+    Eigen::Vector3d orientation_kd = Eigen::Vector3d(40.0, 40.0, 40.0);
 
-    double position_task_weight = 1.0;
-    double orientation_task_weight = 1.0;
+    double position_task_weight = 1.1;
+    double orientation_task_weight = 1.2;
+    double joint_acceleration_weight = 0.01;
 
     double centering_gain = 10.0;
     double nullspace_damping = 0.1;
-    double moore_penrose_relative_tolerance = 1e-4;
-    double damped_least_squares_damping_factor = 0.3;
 
     std::filesystem::path log_path;
 };
@@ -41,13 +40,15 @@ public:
 
     void onControlStep(double simulation_time) override;
 
+    void onPhysicsStepCompleted(double simulation_time) override;
+
     void onFrame(double simulation_time) override;
+
+    void onFinish() override;
 
     void drawOverlay(mjvScene* scene) override;
 
 private:
-    void writeLogHeader();
-
     fr3::Fr3Mujoco& robot_;
 
     QpExperimentConfig config_;
@@ -62,7 +63,7 @@ private:
 
     Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
 
-    std::ofstream log_file_;
+    ExperimentLog log_;
 };
 
 

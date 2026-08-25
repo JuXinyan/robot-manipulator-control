@@ -3,10 +3,14 @@
 
 namespace trajectory{
 
-struct CartesianTrajectoryPoint {
-    Eigen::Vector3d position;
-    Eigen::Vector3d velocity;
-    Eigen::Vector3d acceleration;};
+struct CartesianReference {
+    Eigen::Vector3d position = Eigen::Vector3d::Zero();
+    Eigen::Vector3d linear_velocity = Eigen::Vector3d::Zero();
+    Eigen::Vector3d linear_acceleration = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d orientation = Eigen::Matrix3d::Identity();
+    Eigen::Vector3d angular_velocity = Eigen::Vector3d::Zero();
+    Eigen::Vector3d angular_acceleration = Eigen::Vector3d::Zero();
+};
 
 class EllipseTrajectory{
 public:
@@ -18,7 +22,7 @@ public:
     );
     double period() const;
 
-    CartesianTrajectoryPoint sample(double t) const;
+    CartesianReference sample(double t) const;
 
 private:
     double omega_;
@@ -36,7 +40,7 @@ public:
         const Eigen::Vector3d& end_position
     );
 
-    CartesianTrajectoryPoint sample(double t) const;
+    CartesianReference sample(double t) const;
 
 private:
     double cycle_period_;

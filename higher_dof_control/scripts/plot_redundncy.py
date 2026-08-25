@@ -81,6 +81,17 @@ def configure_plot_style() -> None:
 def read_metadata(path: Path) -> dict[str, str]:
     metadata = {}
 
+    sidecar = path.with_name(
+        f"{path.stem}.metadata"
+    )
+    if sidecar.exists():
+        with sidecar.open("r", encoding="utf-8") as metadata_file:
+            for line in metadata_file:
+                key, separator, value = line.strip().partition("=")
+                if separator:
+                    metadata[key] = value
+        return metadata
+
     with path.open("r", encoding="utf-8") as log_file:
         for line in log_file:
             stripped_line = line.strip()
@@ -109,6 +120,29 @@ def load_experiment(path: Path) -> pd.DataFrame:
 
     metadata = read_metadata(path)
     data = pd.read_csv(path, comment="#")
+
+    if "q_1" in data.columns:
+        from plot_qp import (
+            JOINT_POSITION_COLUMNS,
+            joint_centering_cost,
+            joint_limits_from_metadata,
+            load_minimal_experiment,
+        )
+
+        data = load_minimal_experiment(path)
+        limits = joint_limits_from_metadata(
+            data.attrs["metadata"]
+        )
+        data["centering_cost"] = joint_centering_cost(
+            data,
+            limits.position,
+        )
+        for source, destination in zip(
+            JOINT_POSITION_COLUMNS,
+            JOINT_COLUMNS,
+        ):
+            data[destination] = data[source]
+        metadata = data.attrs["metadata"]
 
     required_columns = [
         "time",

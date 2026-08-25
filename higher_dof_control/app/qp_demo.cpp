@@ -19,26 +19,53 @@
 namespace{
 
 enum class ControlMethod {
-    DampedLeastSquares,
-    InverseDynamicsQp
+    CartesianImpedanceWithDampedNullspace,
+    ConstrainedInverseDynamicsQp
 };
 
 std::string_view qpLogFilename(
     ControlMethod control_method
 ) {
     switch (control_method) {
-        case ControlMethod::DampedLeastSquares:
+        case ControlMethod::CartesianImpedanceWithDampedNullspace:
             return "redundancy_damped_least_squares.csv";
-        case ControlMethod::InverseDynamicsQp:
+        case ControlMethod::ConstrainedInverseDynamicsQp:
             return "inverse_dynamics_qp.csv";
+    }
+    throw std::invalid_argument("Unsupported control method.");
+}
+
+std::string_view controlMethodName(
+    ControlMethod control_method
+) {
+    switch (control_method) {
+        case ControlMethod::CartesianImpedanceWithDampedNullspace:
+            return "Cartesian impedance + damped nullspace";
+        case ControlMethod::ConstrainedInverseDynamicsQp:
+            return "Constrained inverse-dynamics QP";
     }
     throw std::invalid_argument("Unsupported control method.");
 }
 
 } // namespace anonymous
 
-int main()
+int main(int argc, char** argv)
 {
+    bool ci_mode = false;
+    bool headless = false;
+    if (argc == 2 && std::string_view(argv[1]) == "--ci") {
+        ci_mode = true;
+        headless = true;
+    } else if (argc == 2 && std::string_view(argv[1]) == "--analysis") {
+        ci_mode = false;
+    } else if (argc == 2 && std::string_view(argv[1]) == "--analysis-headless") {
+        ci_mode = false;
+        headless = true;
+    } else if (argc != 1) {
+        std::cerr << "Usage: fr3_qp_demo [--analysis|--analysis-headless|--ci]\n";
+        return EXIT_FAILURE;
+    }
+
     const std::filesystem::path project_root = PROJECT_ROOT;
     const std::filesystem::path model_path = project_root / "models" / "franka_fr3" / "scene_torque.xml";
     const std::filesystem::path log_directory = project_root / "logs" / "qp";
@@ -67,16 +94,29 @@ int main()
 
     try {
         fr3::Fr3Mujoco robot(model, data);
-        simulation::MujocoViewer viewer(
-            model,
-            1200, 900,
-            "Redundancy Comparison", 0);
-
-        simulation::SimulationRunner runner(model, data, viewer);
+        std::unique_ptr<simulation::MujocoViewer> viewer;
+        std::unique_ptr<simulation::SimulationRunner> runner;
+        if (headless) {
+            runner = std::make_unique<simulation::SimulationRunner>(
+                model,
+                data
+            );
+        } else {
+            viewer = std::make_unique<simulation::MujocoViewer>(
+                model,
+                1200, 900,
+                "Control Method Comparison", 0
+            );
+            runner = std::make_unique<simulation::SimulationRunner>(
+                model,
+                data,
+                *viewer
+            );
+        }
 
         const ControlMethod experiment_modes[] = {
-                ControlMethod::DampedLeastSquares, 
-                ControlMethod::InverseDynamicsQp};
+                ControlMethod::CartesianImpedanceWithDampedNullspace,
+                ControlMethod::ConstrainedInverseDynamicsQp};
         constexpr double experiment_duration = 25.0;
 
         
@@ -89,31 +129,43 @@ int main()
                 -1.57079, 0.0, 1.57079,
                 -0.7853;
 
-            const std::filesystem::path log_path =
+            std::filesystem::path log_path =
                 log_directory / qpLogFilename(control_mode);
+            if (ci_mode) {
+                log_path = log_path.parent_path()
+                    / (log_path.stem().string() + "_ci.csv");
+            }
 
             switch (control_mode) {
-                case ControlMethod::DampedLeastSquares: {
+                case ControlMethod::CartesianImpedanceWithDampedNullspace: {
                     experiments::RedundancyExperimentConfig config;
 
                     config.home_configuration = home_configuration;
                     config.redundancy_mode = experiments::RedundancyMode::DampedLeastSquares;
                     config.log_path = log_path;
+                    config.log_mode = ci_mode
+                        ? experiments::ExperimentLogMode::Summary
+                        : experiments::ExperimentLogMode::Analysis;
+                    config.model_path = model_path;
                     std::cout << "Running experiment: "
-                            << config.log_path.filename()
+                            << controlMethodName(control_mode)
                             << '\n';
 
                     experiment = std::make_unique<experiments::RedundancyExperiment>(robot, config);
                     break;
                 }
                 
-                case ControlMethod::InverseDynamicsQp: {
+                case ControlMethod::ConstrainedInverseDynamicsQp: {
                     experiments::QpExperimentConfig config;
 
                     config.home_configuration = home_configuration;
                     config.log_path = log_path;
+                    config.log_mode = ci_mode
+                        ? experiments::ExperimentLogMode::Summary
+                        : experiments::ExperimentLogMode::Analysis;
+                    config.model_path = model_path;
                     std::cout << "Running experiment: "
-                            << config.log_path.filename()
+                            << controlMethodName(control_mode)
                             << '\n';
 
                     experiment = std::make_unique<experiments::QpExperiment>(robot, config);
@@ -122,16 +174,21 @@ int main()
             }
 
             // =================== main loop ===================
-            const auto result = runner.run(
-                *experiment,
-                experiment_duration
-            );
+            const auto result = headless
+                ? runner->runHeadless(
+                    *experiment,
+                    experiment_duration
+                )
+                : runner->run(
+                    *experiment,
+                    experiment_duration
+                );
 
             if (result != simulation::SimulationRunResult::Completed) 
             {   break;}
 
             std::cout << "Finished experiment: "
-                      << log_path.filename()
+                      << controlMethodName(control_mode)
                       << '\n';
         }
 

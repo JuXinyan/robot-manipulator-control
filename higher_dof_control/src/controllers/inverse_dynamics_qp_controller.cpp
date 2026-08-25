@@ -1,17 +1,16 @@
 #include "controllers/inverse_dynamics_qp_controller.hpp"
 
+#include <chrono>
 #include <cmath>
-#include <iomanip>
-#include <iostream>
 #include <stdexcept>
 
 #include <Eigen/Dense>
-#include <Eigen/Eigenvalues>
 
+#include "controllers/joint_acceleration_bounds.hpp"
 #include "math/osqp_solver.hpp"
-#include "math/so3.hpp"
 #include "objectives/joint_objectives.hpp"
 #include "robot/joint_limits.hpp"
+#include "tasks/cartesian_task.hpp"
 
 
 namespace {
@@ -109,7 +108,7 @@ void validateControllerInput(
     const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
     const Eigen::Index expected_joint_count,
     const double control_timestep,
-    const double damping_factor
+    const double joint_acceleration_weight
 ) {
     if (
         joint_position.size() != expected_joint_count ||
@@ -145,11 +144,11 @@ void validateControllerInput(
         );
     }
     if (
-        !std::isfinite(damping_factor) ||
-        damping_factor < 0.0
+        !std::isfinite(joint_acceleration_weight) ||
+        joint_acceleration_weight < 0.0
     ) {
         throw std::invalid_argument(
-            "The damping factor must be finite and non-negative."
+            "The joint acceleration weight must be finite and non-negative."
         );
     }
     if (
@@ -220,19 +219,10 @@ InverseDynamicsQpController::InverseDynamicsQpController(
     validateJointLimits(joint_limits_);
 }
 
-InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
-    const Eigen::Vector3d& desired_position,
-    const Eigen::Vector3d& desired_velocity,
-    const Eigen::Vector3d& desired_acceleration,
-    const Eigen::Matrix3d& desired_orientation,
-    const Eigen::Vector3d& desired_angular_velocity,
-    const Eigen::Vector3d& desired_angular_acceleration,
-    const Eigen::Vector3d& current_position,
-    const Eigen::Vector3d& current_velocity,
-    const Eigen::Matrix3d& current_orientation,
-    const Eigen::Vector3d& current_angular_velocity,
-    const Eigen::Ref<const Eigen::VectorXd>& joint_position,
-    const Eigen::Ref<const Eigen::VectorXd>& joint_velocity,
+InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
+    const trajectory::CartesianReference& reference,
+    const robot::CartesianState& cartesian_state,
+    const robot::JointState& joint_state,
     const Eigen::Ref<
         const Eigen::Matrix<double, 6, Eigen::Dynamic>
         >& cartesian_jacobian,
@@ -242,10 +232,12 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
     const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
     const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
     double control_timestep,
-    double damping_factor
+    double joint_acceleration_weight
 ){
     const Eigen::Index joint_count =
         joint_limits_.position.lower.size();
+    const Eigen::VectorXd& joint_position = joint_state.position;
+    const Eigen::VectorXd& joint_velocity = joint_state.velocity;
 
     validateControllerInput(
         joint_position, joint_velocity,
@@ -254,26 +246,20 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
         bias_torque,
         joint_count,
         control_timestep,
-        damping_factor
+        joint_acceleration_weight
     );
 
-    const Eigen::Vector3d position_error = desired_position - current_position;
-    const Eigen::Vector3d velocity_error = desired_velocity - current_velocity;
-    const Eigen::Vector3d orientation_error = math::so3::vee(
-        0.5 * (desired_orientation * current_orientation.transpose()
-            - current_orientation * desired_orientation.transpose())
-    );
-    const Eigen::Vector3d angular_velocity_error =
-        desired_angular_velocity - current_angular_velocity;
+    const tasks::CartesianError error =
+        tasks::computeCartesianError(reference, cartesian_state);
 
-    // Cartesian Jacobian and task vectors use [angular; linear] ordering.
+    // Cartesian Jacobian and task vectors [angular; linear]
     Eigen::Matrix<double, 6, 1> commanded_acceleration;
-    commanded_acceleration.head<3>() = desired_angular_acceleration
-        + orientation_stiffness_ * orientation_error
-        + orientation_damping_ * angular_velocity_error;
-    commanded_acceleration.tail<3>() = desired_acceleration
-        + position_stiffness_ * position_error
-        + position_damping_ * velocity_error;
+    commanded_acceleration.head<3>() = reference.angular_acceleration
+        + orientation_stiffness_ * error.orientation
+        + orientation_damping_ * error.angular_velocity;
+    commanded_acceleration.tail<3>() = reference.linear_acceleration
+        + position_stiffness_ * error.position
+        + position_damping_ * error.linear_velocity;
 
     const Eigen::Matrix<double, 6, 1> task_target = commanded_acceleration
         - cartesian_jacobian_dot * joint_velocity;
@@ -292,134 +278,30 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
         -centering_gain_ * centering_gradient
         -nullspace_damping_ * joint_velocity;
 
-    const double regularization = damping_factor * damping_factor;
-
     // 1. Hessian
     const Eigen::MatrixXd hessian = cartesian_jacobian.transpose()
             * task_weights.asDiagonal() * cartesian_jacobian
-            + regularization * Eigen::MatrixXd::Identity(joint_count, joint_count);
+            + joint_acceleration_weight
+                * Eigen::MatrixXd::Identity(joint_count, joint_count);
 
     // 2. Gradient
     const Eigen::VectorXd gradient = -cartesian_jacobian.transpose()
             * task_weights.asDiagonal() * task_target
-            - regularization * preferred_joint_acceleration;
+            - joint_acceleration_weight * preferred_joint_acceleration;
 
-    // 3. Constraint matrices, two Bounds
-    const double timestep_squared = control_timestep * control_timestep;
-
-    const Eigen::VectorXd position_based_lower = 2.0 * (joint_limits_.position.lower
-            - joint_position - control_timestep * joint_velocity) / timestep_squared;
-    const Eigen::VectorXd position_based_upper = 2.0 * (joint_limits_.position.upper
-            - joint_position - control_timestep * joint_velocity) / timestep_squared;
-
-    const Eigen::VectorXd distance_to_lower =
-        (joint_position - joint_limits_.position.lower).cwiseMax(0.0);
-    const Eigen::VectorXd distance_to_upper =
-        (joint_limits_.position.upper - joint_position).cwiseMax(0.0);
-
-    const Eigen::VectorXd lower_braking_acceleration =
-        joint_limits_.acceleration.upper.cwiseMax(0.0);
-    const Eigen::VectorXd upper_braking_acceleration =
-        (-joint_limits_.acceleration.lower).cwiseMax(0.0);
-
-    const Eigen::VectorXd safe_velocity_lower =
-        joint_limits_.velocity.lower.cwiseMax(
-            -(2.0 * lower_braking_acceleration.array()
-                * distance_to_lower.array()).sqrt().matrix()
+    // 3. Joint acceleration bounds
+    const JointAccelerationBounds acceleration_bounds =
+        buildJointAccelerationBounds(
+            joint_state,
+            joint_limits_,
+            control_timestep
         );
-    const Eigen::VectorXd safe_velocity_upper =
-        joint_limits_.velocity.upper.cwiseMin(
-            (2.0 * upper_braking_acceleration.array()
-                * distance_to_upper.array()).sqrt().matrix()
-        );
-
-    // Keep the next state inside v^2 <= 2 * a_brake * distance.
-    // Solving the discrete update for joint acceleration gives these roots.
-    const Eigen::VectorXd lower_braking_root =
-        (lower_braking_acceleration.array()
-            * (8.0 * distance_to_lower.array()
-                + 4.0 * control_timestep * joint_velocity.array()
-                + lower_braking_acceleration.array() * timestep_squared))
-        .cwiseMax(0.0).sqrt().matrix();
-    const Eigen::VectorXd upper_braking_root =
-        (upper_braking_acceleration.array()
-            * (8.0 * distance_to_upper.array()
-                - 4.0 * control_timestep * joint_velocity.array()
-                + upper_braking_acceleration.array() * timestep_squared))
-        .cwiseMax(0.0).sqrt().matrix();
-
-    const Eigen::VectorXd braking_based_lower =
-        (-2.0 * joint_velocity
-            + control_timestep * lower_braking_acceleration
-            - lower_braking_root) / (2.0 * control_timestep);
-    const Eigen::VectorXd braking_based_upper =
-        (-2.0 * joint_velocity
-            - control_timestep * upper_braking_acceleration
-            + upper_braking_root) / (2.0 * control_timestep);
-
-    const Eigen::VectorXd hardware_velocity_based_lower =
-        (joint_limits_.velocity.lower - joint_velocity) / control_timestep;
-    const Eigen::VectorXd hardware_velocity_based_upper =
-        (joint_limits_.velocity.upper - joint_velocity) / control_timestep;
-
-    const Eigen::VectorXd velocity_based_lower =
-        hardware_velocity_based_lower.cwiseMax(braking_based_lower);
-    const Eigen::VectorXd velocity_based_upper =
-        hardware_velocity_based_upper.cwiseMin(braking_based_upper);
-
-    // l = max(l(acc), l(vel), l(pos)). u the same
-    const Eigen::VectorXd acceleration_lower = joint_limits_.acceleration.lower
-            .cwiseMax(position_based_lower).cwiseMax(velocity_based_lower);
-    const Eigen::VectorXd acceleration_upper = joint_limits_.acceleration.upper
-            .cwiseMin(position_based_upper).cwiseMin(velocity_based_upper);
-
-    if ((acceleration_lower.array() > acceleration_upper.array()).any()) 
-    {
-        for (Eigen::Index index = 0; index < joint_count; ++index) {
-            if (acceleration_lower(index) <= acceleration_upper(index)) {
-                continue;
-            }
-
-            std::cerr << std::setprecision(17)
-                      << "Infeasible acceleration interval for joint "
-                      << index + 1 << ":\n"
-                      << "  q = " << joint_position(index) << " rad\n"
-                      << "  dq = " << joint_velocity(index) << " rad/s\n"
-                      << "  position limits = ["
-                      << joint_limits_.position.lower(index) << ", "
-                      << joint_limits_.position.upper(index) << "] rad\n"
-                      << "  velocity limits = ["
-                      << joint_limits_.velocity.lower(index) << ", "
-                      << joint_limits_.velocity.upper(index) << "] rad/s\n"
-                      << "  safe velocity limits = ["
-                      << safe_velocity_lower(index) << ", "
-                      << safe_velocity_upper(index) << "] rad/s\n"
-                      << "  acceleration limits = ["
-                      << joint_limits_.acceleration.lower(index) << ", "
-                      << joint_limits_.acceleration.upper(index) << "] rad/s^2\n"
-                      << "  position-based acceleration limits = ["
-                      << position_based_lower(index) << ", "
-                      << position_based_upper(index) << "] rad/s^2\n"
-                      << "  hardware velocity-based acceleration limits = ["
-                      << hardware_velocity_based_lower(index) << ", "
-                      << hardware_velocity_based_upper(index) << "] rad/s^2\n"
-                      << "  braking-based acceleration limits = ["
-                      << braking_based_lower(index) << ", "
-                      << braking_based_upper(index) << "] rad/s^2\n"
-                      << "  combined velocity-based acceleration limits = ["
-                      << velocity_based_lower(index) << ", "
-                      << velocity_based_upper(index) << "] rad/s^2\n"
-                      << "  merged acceleration limits = ["
-                      << acceleration_lower(index) << ", "
-                      << acceleration_upper(index) << "] rad/s^2\n"
-                      << "  dt = " << control_timestep << " s\n";
-        }
-
-        throw std::runtime_error(
-            "The position, velocity, and acceleration limits "
-            "produce an infeasible acceleration interval."
-        );
-    }
+    throwIfJointAccelerationBoundsInfeasible(
+        acceleration_bounds,
+        joint_state,
+        joint_limits_,
+        control_timestep
+    );
 
     Eigen::MatrixXd constraint_matrix(2 * joint_count, joint_count);
     constraint_matrix.topRows(joint_count) = Eigen::MatrixXd::Identity(joint_count, joint_count);
@@ -428,12 +310,13 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
     Eigen::VectorXd lower_bound(2 * joint_count);
     Eigen::VectorXd upper_bound(2 * joint_count);
 
-    lower_bound.head(joint_count) = acceleration_lower;
+    lower_bound.head(joint_count) = acceleration_bounds.combined.lower;
     lower_bound.tail(joint_count) = joint_limits_.torque.lower - bias_torque;
 
-    upper_bound.head(joint_count) = acceleration_upper;
+    upper_bound.head(joint_count) = acceleration_bounds.combined.upper;
     upper_bound.tail(joint_count) = joint_limits_.torque.upper - bias_torque;
 
+    const auto solve_start = std::chrono::steady_clock::now();
     const Eigen::VectorXd optimal_joint_acceleration =
         qp_solver_.solve(
             hessian,
@@ -442,11 +325,15 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
             lower_bound,
             upper_bound
         );
+    const auto solve_end = std::chrono::steady_clock::now();
 
     InverseDynamicsQpResult result;
 
     result.joint_acceleration = optimal_joint_acceleration;
     result.torque = mass_matrix * optimal_joint_acceleration + bias_torque;
+    result.solve_time_us = std::chrono::duration<double, std::micro>(
+        solve_end - solve_start
+    ).count();
     result.solver_succeeded = true;
     return result;
 }

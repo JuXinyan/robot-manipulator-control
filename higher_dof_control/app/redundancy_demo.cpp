@@ -80,6 +80,7 @@ int main()
                 -0.7853;
             config.redundancy_mode = redundancy_mode;
             config.log_path = log_directory / redundancyLogFilename(redundancy_mode);
+            config.model_path = model_path;
 
             experiments::RedundancyExperiment experiment(robot, config);
 

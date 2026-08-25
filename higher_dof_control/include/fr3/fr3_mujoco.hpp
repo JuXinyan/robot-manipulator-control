@@ -30,6 +30,7 @@ public:
     JointVector q() const;
     JointVector dq() const;
     JointVector ddq() const;
+    JointVector actuatorTorque() const;
     JointVector biasCompensation() const;
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 

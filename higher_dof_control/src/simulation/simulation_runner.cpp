@@ -15,7 +15,24 @@ SimulationRunner::SimulationRunner(
     )
     : model_(model),
       data_(data),
-      viewer_(viewer)
+      viewer_(&viewer)
+{
+    if (model_ == nullptr) {
+        throw std::invalid_argument("SimulationRunner: model must not be null.");
+    }
+
+    if (data_ == nullptr) {
+        throw std::invalid_argument("SimulationRunner: data must not be null.");
+    }
+}
+
+SimulationRunner::SimulationRunner(
+    const mjModel* model,
+    mjData* data
+    )
+    : model_(model),
+      data_(data),
+      viewer_(nullptr)
 {
     if (model_ == nullptr) {
         throw std::invalid_argument("SimulationRunner: model must not be null.");
@@ -44,7 +61,13 @@ SimulationRunResult SimulationRunner::run(
         throw std::invalid_argument("SimulationRunner: duration must be positive.");
     }
 
-    if (viewer_.shouldClose()) {
+    if (viewer_ == nullptr) {
+        throw std::runtime_error(
+            "SimulationRunner: interactive run requires a viewer."
+        );
+    }
+
+    if (viewer_->shouldClose()) {
         return SimulationRunResult::WindowClosed;
     }
 
@@ -80,12 +103,13 @@ SimulationRunResult SimulationRunner::run(
 
     // ====================================================================
     // =========================== main loop ===========================
-    while (!viewer_.shouldClose()) {
-        if (viewer_.consumeStopRequest()) {
+    while (!viewer_->shouldClose()) {
+        if (viewer_->consumeStopRequest()) {
+            experiment.onFinish();
             return SimulationRunResult::Stopped;
         }
 
-        if (viewer_.consumeResetRequest()) {
+        if (viewer_->consumeResetRequest()) {
             resetExperiment(experiment);
 
             physics_accumulator = 0.0;
@@ -98,6 +122,7 @@ SimulationRunResult SimulationRunner::run(
 
         if (duration_seconds.has_value()&& data_->time >= duration_seconds.value()) 
         {
+            experiment.onFinish();
             return SimulationRunResult::Completed;
         }
 
@@ -127,6 +152,7 @@ SimulationRunResult SimulationRunner::run(
             mj_step1(model_, data_);
             experiment.onControlStep(data_->time);
             mj_step2(model_, data_);
+            experiment.onPhysicsStepCompleted(data_->time);
 
             physics_accumulator -= physics_timestep;
             ++physics_steps;
@@ -136,9 +162,9 @@ SimulationRunResult SimulationRunner::run(
             physics_accumulator = std::fmod(physics_accumulator, physics_timestep);
         }
 
-        viewer_.beginFrame(data_);
-        experiment.drawOverlay(viewer_.scene());
-        viewer_.endFrame();
+        viewer_->beginFrame(data_);
+        experiment.drawOverlay(viewer_->scene());
+        viewer_->endFrame();
 
         if (physics_steps > 0) {
             experiment.onFrame(data_->time);
@@ -155,7 +181,30 @@ SimulationRunResult SimulationRunner::run(
         }
     }
 
+    experiment.onFinish();
     return SimulationRunResult::WindowClosed;
+}
+
+SimulationRunResult SimulationRunner::runHeadless(
+    SimulationExperiment& experiment,
+    const double duration_seconds
+)
+{
+    if (duration_seconds <= 0.0) {
+        throw std::invalid_argument("SimulationRunner: duration must be positive.");
+    }
+
+    resetExperiment(experiment);
+
+    while (data_->time < duration_seconds) {
+        mj_step1(model_, data_);
+        experiment.onControlStep(data_->time);
+        mj_step2(model_, data_);
+        experiment.onPhysicsStepCompleted(data_->time);
+    }
+
+    experiment.onFinish();
+    return SimulationRunResult::Completed;
 }
 
 }  // namespace simulation

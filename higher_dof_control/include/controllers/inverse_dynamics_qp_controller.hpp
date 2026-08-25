@@ -3,12 +3,15 @@
 
 #include "math/osqp_solver.hpp"
 #include "robot/joint_limits.hpp"
+#include "robot/robot_state.hpp"
+#include "tasks/cartesian_task.hpp"
 
 namespace controllers{
 
 struct InverseDynamicsQpResult {
     Eigen::VectorXd torque;
     Eigen::VectorXd joint_acceleration;
+    double solve_time_us = 0.0;
     bool solver_succeeded = false;
 };
 
@@ -26,19 +29,10 @@ public:
         double nullspace_damping
     );
 
-    InverseDynamicsQpResult computeTaskTorque(
-        const Eigen::Vector3d& desired_position,
-        const Eigen::Vector3d& desired_velocity,
-        const Eigen::Vector3d& desired_acceleration,
-        const Eigen::Matrix3d& desired_orientation,
-        const Eigen::Vector3d& desired_angular_velocity,
-        const Eigen::Vector3d& desired_angular_acceleration,
-        const Eigen::Vector3d& current_position,
-        const Eigen::Vector3d& current_velocity,
-        const Eigen::Matrix3d& current_orientation,
-        const Eigen::Vector3d& current_angular_velocity,
-        const Eigen::Ref<const Eigen::VectorXd>& joint_position,
-        const Eigen::Ref<const Eigen::VectorXd>& joint_velocity,
+    InverseDynamicsQpResult computeControl(
+        const trajectory::CartesianReference& reference,
+        const robot::CartesianState& cartesian_state,
+        const robot::JointState& joint_state,
         const Eigen::Ref<
             const Eigen::Matrix<double, 6, Eigen::Dynamic>
             >& cartesian_jacobian,
@@ -48,7 +42,7 @@ public:
         const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
         const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
         double control_timestep,
-        double damping_factor
+        double joint_acceleration_weight
     );
 
 private:

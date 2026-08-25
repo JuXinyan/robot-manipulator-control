@@ -36,7 +36,6 @@ struct RedundancyExperimentConfig : ExperimentConfig {
 
     double centering_gain = 2.0;
     double nullspace_damping = 0.1;
-    double moore_penrose_relative_tolerance = 1e-4;
     double damped_least_squares_damping_factor = 0.3;
 
     std::filesystem::path log_path;
@@ -54,13 +53,15 @@ public:
 
     void onControlStep(double simulation_time) override;
 
+    void onPhysicsStepCompleted(double simulation_time) override;
+
     void onFrame(double simulation_time) override;
+
+    void onFinish() override;
 
     void drawOverlay(mjvScene* scene) override;
 
 private:
-    void writeLogHeader();
-
     fr3::Fr3Mujoco& robot_;
 
     RedundancyExperimentConfig config_;
@@ -75,7 +76,7 @@ private:
 
     Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
 
-    std::ofstream log_file_;
+    ExperimentLog log_;
 };
 
 }  // namespace experiments

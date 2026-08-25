@@ -1,11 +1,546 @@
 #include "experiments/experiment_support.hpp"
 
 #include <numbers>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <sstream>
 #include <stdexcept>
 
 #include <Eigen/Geometry>
 
 namespace experiments {
+
+namespace {
+
+std::filesystem::path sidecarPath(
+    const std::filesystem::path& log_path,
+    const std::string& suffix
+)
+{
+    return log_path.parent_path()
+        / (log_path.stem().string() + suffix);
+}
+
+void validateJointVector(
+    const Eigen::VectorXd& values,
+    const Eigen::Index expected_size,
+    const char* name,
+    const bool allow_nan = false
+)
+{
+    if (values.size() != expected_size) {
+        throw std::invalid_argument(
+            std::string(name) + " has an unexpected joint dimension."
+        );
+    }
+    if (!allow_nan && !values.allFinite()) {
+        throw std::invalid_argument(
+            std::string(name) + " must contain finite values."
+        );
+    }
+}
+
+double utilization(
+    const double value,
+    const double lower,
+    const double upper
+)
+{
+    if (!std::isfinite(value)) {
+        return std::numeric_limits<double>::quiet_NaN();
+    }
+    const double bound = value >= 0.0 ? upper : lower;
+    return std::abs(value / bound);
+}
+
+void updatePeak(
+    double& peak,
+    const double value
+)
+{
+    if (!std::isfinite(value)) {
+        return;
+    }
+    if (!std::isfinite(peak) || value > peak) {
+        peak = value;
+    }
+}
+
+void updateConstraintSummary(
+    const Eigen::VectorXd& values,
+    const robot::JointBounds& bounds,
+    Eigen::VectorXd& peak_utilization,
+    Eigen::VectorXi& violation_count
+)
+{
+    constexpr double violation_tolerance = 1e-5;
+
+    for (Eigen::Index index = 0; index < values.size(); ++index) {
+        const double value = values(index);
+        if (!std::isfinite(value)) {
+            continue;
+        }
+        updatePeak(
+            peak_utilization(index),
+            utilization(value, bounds.lower(index), bounds.upper(index))
+        );
+        if (value < bounds.lower(index) - violation_tolerance
+            || value > bounds.upper(index) + violation_tolerance) {
+            ++violation_count(index);
+        }
+    }
+}
+
+void writeVector(
+    std::ostream& output,
+    const Eigen::VectorXd& values
+)
+{
+    for (Eigen::Index index = 0; index < values.size(); ++index) {
+        output << ',' << values(index);
+    }
+}
+
+template<typename Derived>
+std::string matrixMetadataValue(
+    const Eigen::MatrixBase<Derived>& values
+)
+{
+    std::ostringstream output;
+    output << std::setprecision(17) << '[';
+    for (Eigen::Index row = 0; row < values.rows(); ++row) {
+        if (row > 0) {
+            output << ',';
+        }
+        if (values.cols() > 1) {
+            output << '[';
+        }
+        for (Eigen::Index column = 0; column < values.cols(); ++column) {
+            if (column > 0) {
+                output << ',';
+            }
+            output << values(row, column);
+        }
+        if (values.cols() > 1) {
+            output << ']';
+        }
+    }
+    output << ']';
+    return output.str();
+}
+
+}  // namespace
+
+ExperimentLog::Summary::Summary(
+    const Eigen::Index joint_count
+)
+    : minimum_joint_limit_margin(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::infinity()
+          )),
+      peak_commanded_acceleration_utilization(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::quiet_NaN()
+          )),
+      peak_actual_acceleration_utilization(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::quiet_NaN()
+          )),
+      peak_commanded_torque_utilization(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::quiet_NaN()
+          )),
+      peak_actual_torque_utilization(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::quiet_NaN()
+          )),
+      peak_acceleration_tracking_error(
+          Eigen::VectorXd::Constant(
+              joint_count,
+              std::numeric_limits<double>::quiet_NaN()
+          )),
+      commanded_acceleration_violation_count(
+          Eigen::VectorXi::Zero(joint_count)),
+      actual_acceleration_violation_count(
+          Eigen::VectorXi::Zero(joint_count)),
+      commanded_torque_violation_count(
+          Eigen::VectorXi::Zero(joint_count)),
+      actual_torque_violation_count(
+          Eigen::VectorXi::Zero(joint_count))
+{
+}
+
+ExperimentLog::ExperimentLog(
+    std::filesystem::path log_path,
+    const ExperimentLogMode mode,
+    robot::JointLimits joint_limits
+)
+    : log_path_(std::move(log_path)),
+      mode_(mode),
+      joint_limits_(std::move(joint_limits)),
+      summary_(joint_limits_.position.lower.size())
+{
+}
+
+void ExperimentLog::start()
+{
+    samples_.clear();
+    if (mode_ == ExperimentLogMode::Analysis) {
+        samples_.reserve(16384);
+    }
+    pending_sample_.reset();
+    summary_ = Summary(joint_limits_.position.lower.size());
+    finished_ = false;
+}
+
+void ExperimentLog::beginControlStep(
+    const double time,
+    const robot::JointState& joint_state,
+    const Eigen::VectorXd& commanded_torque,
+    const Eigen::VectorXd& commanded_joint_acceleration,
+    const double solver_time_us,
+    const double solver_status,
+    const double position_error_norm,
+    const double orientation_error_norm
+)
+{
+    if (pending_sample_.has_value()) {
+        throw std::logic_error(
+            "A control-step log sample was not completed."
+        );
+    }
+
+    const Eigen::Index joint_count = joint_limits_.position.lower.size();
+    validateJointVector(joint_state.position, joint_count, "Joint position");
+    validateJointVector(joint_state.velocity, joint_count, "Joint velocity");
+    validateJointVector(commanded_torque, joint_count, "Commanded torque");
+    validateJointVector(
+        commanded_joint_acceleration,
+        joint_count,
+        "Commanded joint acceleration",
+        true
+    );
+
+    ControlStepLogSample sample;
+    sample.time = time;
+    sample.joint_state = joint_state;
+    sample.commanded_torque = commanded_torque;
+    sample.commanded_joint_acceleration = commanded_joint_acceleration;
+    sample.solver_time_us = solver_time_us;
+    sample.solver_status = solver_status;
+    pending_sample_ = std::move(sample);
+
+    summary_.position_error_squared_sum +=
+        position_error_norm * position_error_norm;
+    summary_.orientation_error_squared_sum +=
+        orientation_error_norm * orientation_error_norm;
+
+    const Eigen::VectorXd lower_margin =
+        joint_state.position - joint_limits_.position.lower;
+    const Eigen::VectorXd upper_margin =
+        joint_limits_.position.upper - joint_state.position;
+    summary_.minimum_joint_limit_margin =
+        summary_.minimum_joint_limit_margin.cwiseMin(
+            lower_margin.cwiseMin(upper_margin)
+        );
+
+    updateConstraintSummary(
+        commanded_joint_acceleration,
+        joint_limits_.acceleration,
+        summary_.peak_commanded_acceleration_utilization,
+        summary_.commanded_acceleration_violation_count
+    );
+    updateConstraintSummary(
+        commanded_torque,
+        joint_limits_.torque,
+        summary_.peak_commanded_torque_utilization,
+        summary_.commanded_torque_violation_count
+    );
+
+    if (std::isfinite(solver_status)) {
+        ++summary_.solver_sample_count;
+        if (solver_status == 0.0) {
+            ++summary_.solver_failure_count;
+        }
+    }
+    if (std::isfinite(solver_time_us)) {
+        summary_.solver_time_sum_us += solver_time_us;
+        summary_.solver_time_max_us = std::max(
+            summary_.solver_time_max_us,
+            solver_time_us
+        );
+    }
+}
+
+void ExperimentLog::completePhysicsStep(
+    const Eigen::VectorXd& actual_joint_acceleration,
+    const Eigen::VectorXd& actual_actuator_torque
+)
+{
+    if (!pending_sample_.has_value()) {
+        throw std::logic_error(
+            "No control-step log sample is awaiting completion."
+        );
+    }
+
+    const Eigen::Index joint_count = joint_limits_.position.lower.size();
+    validateJointVector(
+        actual_joint_acceleration,
+        joint_count,
+        "Actual joint acceleration"
+    );
+    validateJointVector(
+        actual_actuator_torque,
+        joint_count,
+        "Actual actuator torque"
+    );
+
+    pending_sample_->actual_joint_acceleration = actual_joint_acceleration;
+    pending_sample_->actual_actuator_torque = actual_actuator_torque;
+
+    updateConstraintSummary(
+        actual_joint_acceleration,
+        joint_limits_.acceleration,
+        summary_.peak_actual_acceleration_utilization,
+        summary_.actual_acceleration_violation_count
+    );
+    updateConstraintSummary(
+        actual_actuator_torque,
+        joint_limits_.torque,
+        summary_.peak_actual_torque_utilization,
+        summary_.actual_torque_violation_count
+    );
+
+    for (Eigen::Index index = 0; index < joint_count; ++index) {
+        const double commanded =
+            pending_sample_->commanded_joint_acceleration(index);
+        if (std::isfinite(commanded)) {
+            updatePeak(
+                summary_.peak_acceleration_tracking_error(index),
+                std::abs(commanded - actual_joint_acceleration(index))
+            );
+        }
+    }
+
+    ++summary_.sample_count;
+    if (mode_ == ExperimentLogMode::Analysis) {
+        samples_.push_back(std::move(*pending_sample_));
+    }
+    pending_sample_.reset();
+}
+
+void ExperimentLog::finish()
+{
+    if (finished_) {
+        return;
+    }
+    if (pending_sample_.has_value()) {
+        throw std::logic_error(
+            "Cannot finish an experiment with an incomplete log sample."
+        );
+    }
+    if (mode_ == ExperimentLogMode::Analysis) {
+        writeCsv();
+    }
+    writeSummary();
+    finished_ = true;
+}
+
+void ExperimentLog::writeCsv() const
+{
+    std::ofstream output;
+    openFreshLog(output, log_path_);
+    output << std::setprecision(10) << "time";
+
+    const Eigen::Index joint_count = joint_limits_.position.lower.size();
+    const char* groups[] = {
+        "q_",
+        "dq_",
+        "actual_qdd_",
+        "commanded_tau_",
+        "actual_actuator_tau_",
+        "commanded_qdd_"
+    };
+    for (const char* group : groups) {
+        for (Eigen::Index index = 0; index < joint_count; ++index) {
+            output << ',' << group << index + 1;
+        }
+    }
+    output << ",solver_time_us,solver_status\n";
+
+    for (const ControlStepLogSample& sample : samples_) {
+        output << sample.time;
+        writeVector(output, sample.joint_state.position);
+        writeVector(output, sample.joint_state.velocity);
+        writeVector(output, sample.actual_joint_acceleration);
+        writeVector(output, sample.commanded_torque);
+        writeVector(output, sample.actual_actuator_torque);
+        writeVector(output, sample.commanded_joint_acceleration);
+        output << ',' << sample.solver_time_us
+               << ',' << sample.solver_status
+               << '\n';
+    }
+}
+
+void ExperimentLog::writeSummary() const
+{
+    const std::filesystem::path summary_path =
+        sidecarPath(log_path_, ".summary");
+    std::ofstream output;
+    openFreshLog(output, summary_path);
+    output << std::setprecision(17);
+
+    const double sample_count = static_cast<double>(summary_.sample_count);
+    const double position_rmse = summary_.sample_count > 0
+        ? std::sqrt(summary_.position_error_squared_sum / sample_count)
+        : std::numeric_limits<double>::quiet_NaN();
+    const double orientation_rmse = summary_.sample_count > 0
+        ? std::sqrt(summary_.orientation_error_squared_sum / sample_count)
+        : std::numeric_limits<double>::quiet_NaN();
+    const double solver_time_mean = summary_.solver_sample_count > 0
+        ? summary_.solver_time_sum_us
+            / static_cast<double>(summary_.solver_sample_count)
+        : std::numeric_limits<double>::quiet_NaN();
+
+    output << "sample_count=" << summary_.sample_count << '\n'
+           << "position_rmse_m=" << position_rmse << '\n'
+           << "orientation_rmse_rad=" << orientation_rmse << '\n'
+           << "minimum_joint_limit_margin_rad="
+           << metadataValue(summary_.minimum_joint_limit_margin) << '\n'
+           << "peak_commanded_acceleration_utilization="
+           << metadataValue(summary_.peak_commanded_acceleration_utilization) << '\n'
+           << "peak_actual_acceleration_utilization="
+           << metadataValue(summary_.peak_actual_acceleration_utilization) << '\n'
+           << "peak_commanded_torque_utilization="
+           << metadataValue(summary_.peak_commanded_torque_utilization) << '\n'
+           << "peak_actual_torque_utilization="
+           << metadataValue(summary_.peak_actual_torque_utilization) << '\n'
+           << "peak_acceleration_tracking_error_rad_s2="
+           << metadataValue(summary_.peak_acceleration_tracking_error) << '\n'
+           << "commanded_acceleration_violation_count="
+           << matrixMetadataValue(summary_.commanded_acceleration_violation_count) << '\n'
+           << "actual_acceleration_violation_count="
+           << matrixMetadataValue(summary_.actual_acceleration_violation_count) << '\n'
+           << "commanded_torque_violation_count="
+           << matrixMetadataValue(summary_.commanded_torque_violation_count) << '\n'
+           << "actual_torque_violation_count="
+           << matrixMetadataValue(summary_.actual_torque_violation_count) << '\n'
+           << "solver_failure_count=" << summary_.solver_failure_count << '\n'
+           << "solver_time_mean_us=" << solver_time_mean << '\n'
+           << "solver_time_max_us=" << summary_.solver_time_max_us << '\n';
+
+    std::cout << "Experiment summary: " << summary_path << '\n'
+              << "  samples=" << summary_.sample_count
+              << ", position RMSE=" << position_rmse * 1000.0 << " mm"
+              << ", orientation RMSE=" << orientation_rmse << " rad"
+              << '\n';
+}
+
+Eigen::VectorXd unavailableJointValues(
+    const Eigen::Index joint_count
+)
+{
+    return Eigen::VectorXd::Constant(
+        joint_count,
+        std::numeric_limits<double>::quiet_NaN()
+    );
+}
+
+std::string metadataValue(const Eigen::VectorXd& values)
+{
+    return matrixMetadataValue(values);
+}
+
+std::string metadataValue(const Eigen::Vector3d& values)
+{
+    return matrixMetadataValue(values);
+}
+
+std::string metadataValue(const Eigen::Matrix3d& values)
+{
+    return matrixMetadataValue(values);
+}
+
+std::string metadataValue(const Eigen::Vector2d& values)
+{
+    return matrixMetadataValue(values);
+}
+
+std::string metadataValue(const double value)
+{
+    std::ostringstream output;
+    output << std::setprecision(17) << value;
+    return output.str();
+}
+
+std::string metadataValue(const ExperimentLogMode mode)
+{
+    return mode == ExperimentLogMode::Analysis
+        ? "analysis"
+        : "summary";
+}
+
+void writeExperimentMetadata(
+    const std::filesystem::path& log_path,
+    const ExperimentMetadata& metadata
+)
+{
+    std::ofstream output;
+    openFreshLog(
+        output,
+        sidecarPath(log_path, ".metadata")
+    );
+    for (const auto& [key, value] : metadata) {
+        output << key << '=' << value << '\n';
+    }
+}
+
+ExperimentMetadata makeCommonExperimentMetadata(
+    const ExperimentConfig& config,
+    const robot::JointLimits& joint_limits,
+    const Eigen::Matrix3d& desired_orientation,
+    const std::string& controller_name,
+    const double control_timestep
+)
+{
+    return {
+        {"format_version", "2"},
+        {"controller_name", controller_name},
+        {"model_path", config.model_path.string()},
+        {"control_period_s", metadataValue(control_timestep)},
+        {"simulation_timestep_s", metadataValue(control_timestep)},
+        {"joint_position_lower_rad", metadataValue(joint_limits.position.lower)},
+        {"joint_position_upper_rad", metadataValue(joint_limits.position.upper)},
+        {"joint_velocity_lower_rad_s", metadataValue(joint_limits.velocity.lower)},
+        {"joint_velocity_upper_rad_s", metadataValue(joint_limits.velocity.upper)},
+        {"joint_acceleration_lower_rad_s2", metadataValue(joint_limits.acceleration.lower)},
+        {"joint_acceleration_upper_rad_s2", metadataValue(joint_limits.acceleration.upper)},
+        {"joint_torque_lower_nm", metadataValue(joint_limits.torque.lower)},
+        {"joint_torque_upper_nm", metadataValue(joint_limits.torque.upper)},
+        {"trajectory_type", "home_centered_ellipse"},
+        {"trajectory_angular_frequency_rad_s", metadataValue(config.angular_frequency)},
+        {"ellipse_axes_length_m", metadataValue(config.ellipse_axes_length)},
+        {"ellipse_shift_distances_m", metadataValue(config.ellipse_shift_distances)},
+        {"ellipse_rotation_degrees", metadataValue(config.ellipse_rotation_degrees)},
+        {"initial_joint_configuration_rad", metadataValue(config.home_configuration)},
+        {"fixed_orientation_reference", metadataValue(desired_orientation)},
+        {"jacobian_row_order", "angular_linear"},
+        {"sample_state_timing", "pre_integration"},
+        {"sample_actual_dynamics_timing", "post_mj_step2"},
+        {"actual_joint_acceleration_source", "qacc[dof_adr]"},
+        {"actual_actuator_torque_source", "qfrc_actuator[dof_adr]"},
+        {"logging_mode", metadataValue(config.log_mode)},
+        {"logging_frequency_hz", metadataValue(1.0 / control_timestep)},
+        {"constraint_violation_tolerance", metadataValue(1e-5)}
+    };
+}
 
 trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     fr3::Fr3Mujoco& robot,
@@ -67,6 +602,123 @@ void openFreshLog(
             + log_path.string()
         );
     }
+}
+
+CartesianLogSample collectCartesianLogSample(
+    fr3::Fr3Mujoco& robot,
+    const trajectory::CartesianReference& reference,
+    const double simulation_time,
+    const double jacobian_relative_tolerance
+)
+{
+    CartesianLogSample sample;
+    sample.simulation_time = simulation_time;
+    sample.joint_state = {robot.q(), robot.dq()};
+    sample.actual_joint_acceleration = robot.ddq();
+    sample.reference = reference;
+
+    const auto kinematics = robot.evaluateKinematics(
+        sample.joint_state.position
+    );
+    sample.transformation = kinematics.T_ee;
+
+    const robot::CartesianState cartesian_state = robot::makeCartesianState(
+        kinematics.T_ee,
+        kinematics.cartesian_jacobian,
+        sample.joint_state.velocity
+    );
+    sample.task_error = tasks::computeCartesianError(
+        sample.reference,
+        cartesian_state
+    );
+    sample.jacobian_diagnostics = diagnostics::analyzeJacobian(
+        kinematics.cartesian_jacobian,
+        jacobian_relative_tolerance
+    );
+    return sample;
+}
+
+void writeCartesianLogHeader(
+    std::ostream& output,
+    const Eigen::Index joint_count
+)
+{
+    output << "time";
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            output << ",T_" << row << column;
+        }
+    }
+    for (Eigen::Index index = 0; index < joint_count; ++index) {
+        output << ",current_q" << index + 1;
+    }
+    for (Eigen::Index index = 0; index < joint_count; ++index) {
+        output << ",current_dq" << index + 1;
+    }
+    for (Eigen::Index index = 0; index < joint_count; ++index) {
+        output << ",current_ddq" << index + 1;
+    }
+    for (int index = 0; index < 3; ++index) {
+        output << ",cartesian_target" << index + 1;
+    }
+    output << ",orientation_error_x"
+           << ",orientation_error_y"
+           << ",orientation_error_z"
+           << ",orientation_error_norm";
+}
+
+void writeCartesianLogSample(
+    std::ostream& output,
+    const CartesianLogSample& sample
+)
+{
+    output << sample.simulation_time;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            output << "," << sample.transformation(row, column);
+        }
+    }
+    for (Eigen::Index index = 0;
+         index < sample.joint_state.position.size();
+         ++index) {
+        output << "," << sample.joint_state.position(index);
+    }
+    for (Eigen::Index index = 0;
+         index < sample.joint_state.velocity.size();
+         ++index) {
+        output << "," << sample.joint_state.velocity(index);
+    }
+    for (Eigen::Index index = 0;
+         index < sample.actual_joint_acceleration.size();
+         ++index) {
+        output << "," << sample.actual_joint_acceleration(index);
+    }
+    for (int index = 0; index < 3; ++index) {
+        output << "," << sample.reference.position(index);
+    }
+    for (int index = 0; index < 3; ++index) {
+        output << "," << sample.task_error.orientation(index);
+    }
+    output << "," << sample.task_error.orientation.norm();
+}
+
+void writeJacobianDiagnosticsLogHeader(std::ostream& output)
+{
+    output << ",min_singular_value"
+           << ",max_singular_value"
+           << ",condition_number"
+           << ",manipulability";
+}
+
+void writeJacobianDiagnosticsLogSample(
+    std::ostream& output,
+    const diagnostics::JacobianDiagnostics& jacobian_diagnostics
+)
+{
+    output << "," << jacobian_diagnostics.min_singular_value
+           << "," << jacobian_diagnostics.max_singular_value
+           << "," << jacobian_diagnostics.condition_number
+           << "," << jacobian_diagnostics.manipulability;
 }
 
 EllipseTrajectoryOverlay::EllipseTrajectoryOverlay(

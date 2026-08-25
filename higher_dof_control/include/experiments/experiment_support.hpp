@@ -3,16 +3,31 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ostream>
 #include <vector>
 #include <numbers>
+#include <optional>
+#include <string>
+#include <utility>
 
 #include <Eigen/Core>
 #include <mujoco/mujoco.h>
 
+#include "diagnostics/jacobian_diagnostics.hpp"
 #include "trajectory/cartesian_trajectory.hpp"
 #include "fr3/fr3_mujoco.hpp"
+#include "robot/robot_state.hpp"
+#include "tasks/cartesian_task.hpp"
 
 namespace experiments {
+
+enum class ExperimentLogMode {
+    Analysis,
+    Summary
+};
+
+using ExperimentMetadata =
+    std::vector<std::pair<std::string, std::string>>;
 
 struct ExperimentConfig {
     Eigen::VectorXd home_configuration;
@@ -22,7 +37,113 @@ struct ExperimentConfig {
     Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.17, 0.25);
     Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.1, -0.05, +0.02);
     Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(- 15.0, 20.0, 15.0);
+
+    double jacobian_relative_tolerance = 1e-4;
+
+    ExperimentLogMode log_mode = ExperimentLogMode::Analysis;
+    std::filesystem::path model_path;
 };
+
+struct ControlStepLogSample {
+    double time = 0.0;
+    robot::JointState joint_state;
+    Eigen::VectorXd actual_joint_acceleration;
+    Eigen::VectorXd commanded_torque;
+    Eigen::VectorXd actual_actuator_torque;
+    Eigen::VectorXd commanded_joint_acceleration;
+    double solver_time_us = 0.0;
+    double solver_status = 0.0;
+};
+
+class ExperimentLog {
+public:
+    ExperimentLog(
+        std::filesystem::path log_path,
+        ExperimentLogMode mode,
+        robot::JointLimits joint_limits
+    );
+
+    void start();
+
+    void beginControlStep(
+        double time,
+        const robot::JointState& joint_state,
+        const Eigen::VectorXd& commanded_torque,
+        const Eigen::VectorXd& commanded_joint_acceleration,
+        double solver_time_us,
+        double solver_status,
+        double position_error_norm,
+        double orientation_error_norm
+    );
+
+    void completePhysicsStep(
+        const Eigen::VectorXd& actual_joint_acceleration,
+        const Eigen::VectorXd& actual_actuator_torque
+    );
+
+    void finish();
+
+private:
+    struct Summary {
+        explicit Summary(Eigen::Index joint_count);
+
+        std::size_t sample_count = 0;
+        double position_error_squared_sum = 0.0;
+        double orientation_error_squared_sum = 0.0;
+        Eigen::VectorXd minimum_joint_limit_margin;
+        Eigen::VectorXd peak_commanded_acceleration_utilization;
+        Eigen::VectorXd peak_actual_acceleration_utilization;
+        Eigen::VectorXd peak_commanded_torque_utilization;
+        Eigen::VectorXd peak_actual_torque_utilization;
+        Eigen::VectorXd peak_acceleration_tracking_error;
+        Eigen::VectorXi commanded_acceleration_violation_count;
+        Eigen::VectorXi actual_acceleration_violation_count;
+        Eigen::VectorXi commanded_torque_violation_count;
+        Eigen::VectorXi actual_torque_violation_count;
+        std::size_t solver_failure_count = 0;
+        std::size_t solver_sample_count = 0;
+        double solver_time_sum_us = 0.0;
+        double solver_time_max_us = 0.0;
+    };
+
+    void writeCsv() const;
+    void writeSummary() const;
+
+    std::filesystem::path log_path_;
+    ExperimentLogMode mode_;
+    robot::JointLimits joint_limits_;
+    std::vector<ControlStepLogSample> samples_;
+    std::optional<ControlStepLogSample> pending_sample_;
+    Summary summary_;
+    bool finished_ = false;
+};
+
+Eigen::VectorXd unavailableJointValues(Eigen::Index joint_count);
+
+std::string metadataValue(const Eigen::VectorXd& values);
+
+std::string metadataValue(const Eigen::Vector3d& values);
+
+std::string metadataValue(const Eigen::Matrix3d& values);
+
+std::string metadataValue(const Eigen::Vector2d& values);
+
+std::string metadataValue(double value);
+
+std::string metadataValue(ExperimentLogMode mode);
+
+void writeExperimentMetadata(
+    const std::filesystem::path& log_path,
+    const ExperimentMetadata& metadata
+);
+
+ExperimentMetadata makeCommonExperimentMetadata(
+    const ExperimentConfig& config,
+    const robot::JointLimits& joint_limits,
+    const Eigen::Matrix3d& desired_orientation,
+    const std::string& controller_name,
+    double control_timestep
+);
 
 trajectory::EllipseTrajectory makeHomeCenteredEllipse(
     fr3::Fr3Mujoco& robot,
@@ -36,6 +157,40 @@ trajectory::EllipseTrajectory makeHomeCenteredEllipse(
 void openFreshLog(
     std::ofstream& log_file,
     const std::filesystem::path& log_path
+);
+
+struct CartesianLogSample {
+    double simulation_time;
+    Eigen::Matrix4d transformation;
+    robot::JointState joint_state;
+    Eigen::VectorXd actual_joint_acceleration;
+    trajectory::CartesianReference reference;
+    tasks::CartesianError task_error;
+    diagnostics::JacobianDiagnostics jacobian_diagnostics;
+};
+
+CartesianLogSample collectCartesianLogSample(
+    fr3::Fr3Mujoco& robot,
+    const trajectory::CartesianReference& reference,
+    double simulation_time,
+    double jacobian_relative_tolerance
+);
+
+void writeCartesianLogHeader(
+    std::ostream& output,
+    Eigen::Index joint_count
+);
+
+void writeCartesianLogSample(
+    std::ostream& output,
+    const CartesianLogSample& sample
+);
+
+void writeJacobianDiagnosticsLogHeader(std::ostream& output);
+
+void writeJacobianDiagnosticsLogSample(
+    std::ostream& output,
+    const diagnostics::JacobianDiagnostics& jacobian_diagnostics
 );
 
 class EllipseTrajectoryOverlay {

@@ -26,8 +26,8 @@ EllipseTrajectory::EllipseTrajectory(
                              0, 0;
 }
 
-CartesianTrajectoryPoint EllipseTrajectory::sample(double t) const{
-    CartesianTrajectoryPoint ref;
+CartesianReference EllipseTrajectory::sample(double t) const{
+    CartesianReference ref;
     Eigen::Vector2d phase_vector(
         std::cos(omega_ * t), 
         std::sin(omega_ * t)
@@ -45,8 +45,8 @@ CartesianTrajectoryPoint EllipseTrajectory::sample(double t) const{
     Eigen::Vector3d p_ddot_local = ellipse_shape_matrix_ * phase_acceleration_vector;
 
     ref.position = ellipse_center_ + ellipse_orientation_ * p_local;
-    ref.velocity = ellipse_orientation_ * p_dot_local;
-    ref.acceleration = ellipse_orientation_ * p_ddot_local;
+    ref.linear_velocity = ellipse_orientation_ * p_dot_local;
+    ref.linear_acceleration = ellipse_orientation_ * p_ddot_local;
 
     return ref;
 }
@@ -86,7 +86,7 @@ Eigen::Vector3d LinearOscillationTrajectory::trapezoidalVelocity(const double ta
     return v_max * velocity_scale;
 }
 
-CartesianTrajectoryPoint LinearOscillationTrajectory::sample(double t) const{
+CartesianReference LinearOscillationTrajectory::sample(double t) const{
     const double half_period = cycle_period_ * 0.5;
     const double t_a = 1.0;
 
@@ -111,14 +111,14 @@ CartesianTrajectoryPoint LinearOscillationTrajectory::sample(double t) const{
 
     const Eigen::Vector3d traveled_displacement = v_max * integrated_velocity_scale;
 
-    CartesianTrajectoryPoint ref;
+    CartesianReference ref;
 
     if (is_forward) {
         ref.position = start_position_ + traveled_displacement;
-        ref.velocity = velocity;
+        ref.linear_velocity = velocity;
     } else {
         ref.position = end_position_ - traveled_displacement;
-        ref.velocity = -velocity;
+        ref.linear_velocity = -velocity;
     }
 
     return ref;
