@@ -163,6 +163,42 @@ void validateControllerInput(
     }
 }
 
+void validateAdditionalConstraints(
+    const std::optional<
+        controllers::JointAccelerationLinearConstraints
+        >& constraints,
+    const Eigen::Index expected_joint_count,
+    const Eigen::Index constraint_capacity
+) {
+    if (!constraints.has_value()) {
+        return;
+    }
+    if (
+        constraints->coefficients.cols() != expected_joint_count ||
+        constraints->upper_bounds.size()
+            != constraints->coefficients.rows()
+    ) {
+        throw std::invalid_argument(
+            "Additional joint-acceleration constraints have inconsistent dimensions."
+        );
+    }
+    if (
+        constraints->coefficients.rows() > constraint_capacity
+    ) {
+        throw std::invalid_argument(
+            "Additional joint-acceleration constraints exceed the configured capacity."
+        );
+    }
+    if (
+        !constraints->coefficients.allFinite() ||
+        !constraints->upper_bounds.allFinite()
+    ) {
+        throw std::invalid_argument(
+            "Additional joint-acceleration constraints must be finite."
+        );
+    }
+}
+
 } // namespace
 
 namespace controllers{
@@ -176,7 +212,8 @@ InverseDynamicsQpController::InverseDynamicsQpController(
     double orientation_task_weight,
     const robot::JointLimits& joint_limits,
     double centering_gain,
-    double nullspace_damping
+    double nullspace_damping,
+    const Eigen::Index additional_constraint_capacity
 )
     : position_stiffness_(position_stiffness),
       position_damping_(position_damping),
@@ -187,6 +224,7 @@ InverseDynamicsQpController::InverseDynamicsQpController(
       joint_limits_(joint_limits),
       centering_gain_(centering_gain),
       nullspace_damping_(nullspace_damping),
+      additional_constraint_capacity_(additional_constraint_capacity),
       qp_solver_()
 {
     if (!position_stiffness_.allFinite() ||
@@ -216,6 +254,11 @@ InverseDynamicsQpController::InverseDynamicsQpController(
             "Joint-centering gains must be finite and non-negative."
         );
     }
+    if (additional_constraint_capacity_ < 0) {
+        throw std::invalid_argument(
+            "The additional constraint capacity must be non-negative."
+        );
+    }
     validateJointLimits(joint_limits_);
 }
 
@@ -232,7 +275,9 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
     const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
     const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
     double control_timestep,
-    double joint_acceleration_weight
+    double joint_acceleration_weight,
+    const std::optional<JointAccelerationLinearConstraints>&
+        additional_constraints
 ){
     const Eigen::Index joint_count =
         joint_limits_.position.lower.size();
@@ -247,6 +292,11 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
         joint_count,
         control_timestep,
         joint_acceleration_weight
+    );
+    validateAdditionalConstraints(
+        additional_constraints,
+        joint_count,
+        additional_constraint_capacity_
     );
 
     const tasks::CartesianError error =
@@ -303,18 +353,51 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
         control_timestep
     );
 
-    Eigen::MatrixXd constraint_matrix(2 * joint_count, joint_count);
+    Eigen::MatrixXd constraint_matrix(
+        2 * joint_count + additional_constraint_capacity_,
+        joint_count
+    );
     constraint_matrix.topRows(joint_count) = Eigen::MatrixXd::Identity(joint_count, joint_count);
-    constraint_matrix.bottomRows(joint_count) = mass_matrix;
+    constraint_matrix.middleRows(joint_count, joint_count) = mass_matrix;
 
-    Eigen::VectorXd lower_bound(2 * joint_count);
-    Eigen::VectorXd upper_bound(2 * joint_count);
+    Eigen::VectorXd lower_bound(constraint_matrix.rows());
+    Eigen::VectorXd upper_bound(constraint_matrix.rows());
 
     lower_bound.head(joint_count) = acceleration_bounds.combined.lower;
-    lower_bound.tail(joint_count) = joint_limits_.torque.lower - bias_torque;
+    lower_bound.segment(joint_count, joint_count) =
+        joint_limits_.torque.lower - bias_torque;
 
     upper_bound.head(joint_count) = acceleration_bounds.combined.upper;
-    upper_bound.tail(joint_count) = joint_limits_.torque.upper - bias_torque;
+    upper_bound.segment(joint_count, joint_count) =
+        joint_limits_.torque.upper - bias_torque;
+
+    if (additional_constraint_capacity_ > 0) {
+        constraint_matrix.bottomRows(
+            additional_constraint_capacity_
+        ).setZero();
+        lower_bound.tail(
+            additional_constraint_capacity_
+        ).setConstant(
+            -OsqpEigen::INFTY
+        );
+        upper_bound.tail(
+            additional_constraint_capacity_
+        ).setConstant(
+            OsqpEigen::INFTY
+        );
+    }
+    if (additional_constraints.has_value()) {
+        const Eigen::Index active_constraint_count =
+            additional_constraints->coefficients.rows();
+        constraint_matrix.middleRows(
+            2 * joint_count,
+            active_constraint_count
+        ) = additional_constraints->coefficients;
+        upper_bound.segment(
+            2 * joint_count,
+            active_constraint_count
+        ) = additional_constraints->upper_bounds;
+    }
 
     const auto solve_start = std::chrono::steady_clock::now();
     const Eigen::VectorXd optimal_joint_acceleration =

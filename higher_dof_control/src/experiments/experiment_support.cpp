@@ -721,27 +721,31 @@ void writeJacobianDiagnosticsLogSample(
            << "," << jacobian_diagnostics.manipulability;
 }
 
-EllipseTrajectoryOverlay::EllipseTrajectoryOverlay(
-    const trajectory::EllipseTrajectory& trajectory,
-    std::size_t segment_count
+namespace {
+
+template<typename Trajectory>
+std::vector<mjvGeom> makeTrajectoryOverlayGeometries(
+    const Trajectory& trajectory,
+    const double duration,
+    const std::size_t segment_count
 )
-    : geometries_(segment_count)
 {
     if (segment_count == 0) {
         throw std::invalid_argument(
             "Trajectory overlay requires at least one segment."
         );
     }
-    const double period = trajectory.period();
+
+    std::vector<mjvGeom> geometries(segment_count);
 
     const float rgba[4] = {0.2f, 0.8f, 0.2f, 1.0f};
 
     for (std::size_t index = 0; index < segment_count; ++index) 
     {
         const double first_time =
-            period * static_cast<double>(index) / static_cast<double>(segment_count);
+            duration * static_cast<double>(index) / static_cast<double>(segment_count);
         const double second_time =
-            period * static_cast<double>(index + 1) / static_cast<double>(segment_count);
+            duration * static_cast<double>(index + 1) / static_cast<double>(segment_count);
 
         const auto first_point = trajectory.sample(first_time);
         const auto second_point = trajectory.sample(second_time);
@@ -750,12 +754,38 @@ EllipseTrajectoryOverlay::EllipseTrajectoryOverlay(
 
         mjtNum to[3] = {second_point.position(0), second_point.position(1), second_point.position(2)};
 
-        mjv_initGeom(&geometries_[index], mjGEOM_LINE, nullptr, nullptr, nullptr, rgba);
-        mjv_connector(&geometries_[index], mjGEOM_LINE, 1.0, from, to);
+        mjv_initGeom(&geometries[index], mjGEOM_LINE, nullptr, nullptr, nullptr, rgba);
+        mjv_connector(&geometries[index], mjGEOM_LINE, 1.0, from, to);
     }
+
+    return geometries;
 }
 
-void EllipseTrajectoryOverlay::draw(
+}  // namespace
+
+TrajectoryOverlay::TrajectoryOverlay(
+    const trajectory::EllipseTrajectory& trajectory,
+    const std::size_t segment_count
+)
+    : geometries_(makeTrajectoryOverlayGeometries(
+          trajectory,
+          trajectory.period(),
+          segment_count))
+{
+}
+
+TrajectoryOverlay::TrajectoryOverlay(
+    const trajectory::LinearOscillationTrajectory& trajectory,
+    const std::size_t segment_count
+)
+    : geometries_(makeTrajectoryOverlayGeometries(
+          trajectory,
+          trajectory.period() * 0.5,
+          segment_count))
+{
+}
+
+void TrajectoryOverlay::draw(
     mjvScene* scene
 ) const
 {

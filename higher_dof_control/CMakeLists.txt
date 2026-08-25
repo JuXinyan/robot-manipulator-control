@@ -24,10 +24,12 @@ add_library(robot_control_core
     src/trajectory/cartesian_trajectory.cpp
     src/controllers/cartesian_controller.cpp
     src/controllers/joint_acceleration_bounds.cpp
+    src/controllers/hocbf.cpp
     src/controllers/inverse_dynamics_qp_controller.cpp
     src/kinematics/nullspace.cpp
     src/diagnostics/jacobian_diagnostics.cpp
     src/objectives/joint_objectives.cpp
+    src/math/collision_geometry.cpp
     src/math/osqp_solver.cpp
 )
 target_include_directories(robot_control_core
@@ -159,6 +161,28 @@ target_link_libraries(fr3_qp_demo
 )
 
 target_compile_definitions(fr3_qp_demo
+    PRIVATE
+    PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+
+# ============== Executable Program 4 ==============
+add_executable(fr3_hocbf_demo
+    app/hocbf_demo.cpp
+    src/experiments/hocbf_experiment.cpp
+)
+
+target_link_libraries(fr3_hocbf_demo
+    PRIVATE
+    robot_control_core
+    mujoco_adapter_fr3
+    mujoco_viewer
+    simulation_runner
+    experiment_support
+    mujoco::mujoco
+)
+
+target_compile_definitions(fr3_hocbf_demo
     PRIVATE
     PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
 )

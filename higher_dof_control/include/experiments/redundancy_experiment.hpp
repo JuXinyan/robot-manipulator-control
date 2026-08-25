@@ -72,7 +72,7 @@ private:
 
     trajectory::EllipseTrajectory trajectory_;
 
-    EllipseTrajectoryOverlay overlay_;
+    TrajectoryOverlay overlay_;
 
     Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
 

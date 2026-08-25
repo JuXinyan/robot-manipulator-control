@@ -23,6 +23,15 @@ public:
         CartesianJacobian cartesian_jacobian;
         std::optional<CartesianJacobian> cartesian_jacobian_dot;
     };
+    struct LinkCapsuleEndpoints {
+        Eigen::Vector3d first;
+        Eigen::Vector3d second;
+    };
+    struct LinkPointKinematics {
+        Eigen::Vector3d position;
+        PositionJacobian position_jacobian;
+        Eigen::Vector3d jacobian_dot_times_velocity;
+    };
 
     // Gets
     [[nodiscard]]
@@ -35,6 +44,9 @@ public:
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
     Eigen::Matrix3d eeOrientation() const;
+    Eigen::Vector3d obstaclePosition() const;
+    double obstacleRadius() const;
+    std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints() const;
     Eigen::MatrixXd massMatrix() const;
     double timeStep() const;
 
@@ -45,6 +57,12 @@ public:
     // FK
     KinematicsResult evaluateKinematics(const JointVector& joint_pos) const;
     KinematicsResult evaluateKinematics(
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
+    LinkPointKinematics evaluateLinkPointKinematics(
+        std::size_t link_index,
+        const Eigen::Vector3d& point_position,
         const JointVector& joint_pos,
         const JointVector& joint_vel
     ) const;
@@ -59,7 +77,10 @@ private:
 
     std::array<int, kDof> joint_ids_;
     std::array<int, kDof> actuator_ids_;
+    std::array<int, kDof> link_body_ids_;
     int ee_site_id_;
+    int obstacle_body_id_;
+    int obstacle_geom_id_;
     std::array<int, kDof> qpos_adr_;
     std::array<int, kDof> dof_adr_;
     

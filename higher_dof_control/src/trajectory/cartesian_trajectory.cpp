@@ -73,6 +73,11 @@ LinearOscillationTrajectory::LinearOscillationTrajectory(
     // angular_frequency_ = 2.0 * std::acos(-1.0) / cycle_period_;
 }
 
+double LinearOscillationTrajectory::period() const
+{
+    return cycle_period_;
+}
+
 Eigen::Vector3d LinearOscillationTrajectory::trapezoidalVelocity(const double tau, const double t_a) const{
     const double half_period = cycle_period_ * 0.5;
     Eigen::Vector3d v_max = displacement_ / (half_period - t_a);

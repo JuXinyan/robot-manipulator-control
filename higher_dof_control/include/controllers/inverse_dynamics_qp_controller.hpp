@@ -1,4 +1,6 @@
 #pragma once
+#include <optional>
+
 #include <Eigen/Dense>
 
 #include "math/osqp_solver.hpp"
@@ -7,6 +9,16 @@
 #include "tasks/cartesian_task.hpp"
 
 namespace controllers{
+
+struct JointAccelerationLinearConstraint {
+    Eigen::RowVectorXd coefficients;
+    double upper_bound = 0.0;
+};
+
+struct JointAccelerationLinearConstraints {
+    Eigen::MatrixXd coefficients;
+    Eigen::VectorXd upper_bounds;
+};
 
 struct InverseDynamicsQpResult {
     Eigen::VectorXd torque;
@@ -26,7 +38,8 @@ public:
         double orientation_task_weight,
         const robot::JointLimits& joint_limits,
         double centering_gain,
-        double nullspace_damping
+        double nullspace_damping,
+        Eigen::Index additional_constraint_capacity = 0
     );
 
     InverseDynamicsQpResult computeControl(
@@ -42,7 +55,9 @@ public:
         const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
         const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
         double control_timestep,
-        double joint_acceleration_weight
+        double joint_acceleration_weight,
+        const std::optional<JointAccelerationLinearConstraints>&
+            additional_constraints = std::nullopt
     );
 
 private:
@@ -55,6 +70,7 @@ private:
     robot::JointLimits joint_limits_;
     double centering_gain_;
     double nullspace_damping_;
+    Eigen::Index additional_constraint_capacity_;
     math::qp::OsqpSolver qp_solver_;
 };
 

@@ -39,12 +39,22 @@ Fr3Mujoco::Fr3Mujoco(const mjModel* model, mjData* data)
 
         joint_ids_[i] = current_joint_id;
         actuator_ids_[i] = mj_name2id(model_, mjOBJ_ACTUATOR, joint_name.c_str());
+        const std::string link_name =
+            "fr3_link" + std::to_string(i + 1);
+        link_body_ids_[i] = mj_name2id(
+            model_,
+            mjOBJ_BODY,
+            link_name.c_str()
+        );
         
         if (joint_ids_[i] == -1) {
             throw std::runtime_error("Can't find joint: " + joint_name);
         }
         if (actuator_ids_[i] == -1) {
             throw std::runtime_error("Can't find actuator: " + joint_name);
+        }
+        if (link_body_ids_[i] == -1) {
+            throw std::runtime_error("Can't find body: " + link_name);
         }
 
         qpos_adr_[i] = model_->jnt_qposadr[current_joint_id];
@@ -54,6 +64,8 @@ Fr3Mujoco::Fr3Mujoco(const mjModel* model, mjData* data)
     if (ee_site_id_ == -1) {
         throw std::runtime_error("Can't find end-effector site!");
     }
+    obstacle_body_id_ = mj_name2id(model_, mjOBJ_BODY, "static_obstacle");
+    obstacle_geom_id_ = mj_name2id(model_, mjOBJ_GEOM, "static_obstacle_geom");
 
     zero_config_ = buildZeroConfiguration();
     screw_axes_ = buildScrewAxes();
@@ -164,6 +176,46 @@ Eigen::Matrix3d Fr3Mujoco::eeOrientation()const{
     return ee_orient;
 }
 
+Eigen::Vector3d Fr3Mujoco::obstaclePosition() const{
+    if (obstacle_body_id_ == -1) {
+        throw std::runtime_error("Can't find static obstacle body!");
+    }
+    const mjtNum* obstacle_position_ptr = data_->xpos + 3 * obstacle_body_id_;
+    Eigen::Map<const Eigen::Vector3d> obstacle_position(obstacle_position_ptr);
+
+    return obstacle_position;
+}
+
+double Fr3Mujoco::obstacleRadius() const{
+    if (obstacle_geom_id_ == -1) {
+        throw std::runtime_error("Can't find static obstacle geom!");
+    }
+    if (model_->geom_type[obstacle_geom_id_] != mjGEOM_SPHERE) {
+        throw std::runtime_error("Static obstacle geom must be a sphere!");
+    }
+    return model_->geom_size[3 * obstacle_geom_id_];
+}
+
+std::array<Fr3Mujoco::LinkCapsuleEndpoints, Fr3Mujoco::kDof>
+Fr3Mujoco::linkCapsuleEndpoints() const{
+    std::array<LinkCapsuleEndpoints, kDof> endpoints;
+    for (std::size_t index = 0; index < kDof; ++index) {
+        endpoints[index].first = Eigen::Map<const Eigen::Vector3d>(
+            data_->xpos + 3 * link_body_ids_[index]
+        );
+        if (index + 1 < kDof) {
+            endpoints[index].second = Eigen::Map<const Eigen::Vector3d>(
+                data_->xpos + 3 * link_body_ids_[index + 1]
+            );
+        } else {
+            endpoints[index].second = Eigen::Map<const Eigen::Vector3d>(
+                data_->site_xpos + 3 * ee_site_id_
+            );
+        }
+    }
+    return endpoints;
+}
+
 // Get mass matrix
 Eigen::MatrixXd Fr3Mujoco::massMatrix() const
 {
@@ -195,11 +247,7 @@ Fr3Mujoco::ZeroConfiguration Fr3Mujoco::buildZeroConfiguration() const{
     Eigen::Matrix4d T_cumulative = Eigen::Matrix4d::Identity();
     
     for (std::size_t i = 0; i < kDof; ++i){
-        std::string link_name = "fr3_link" + std::to_string(i + 1);
-        int link_id = mj_name2id(model_, mjOBJ_BODY, link_name.c_str());
-        if (link_id == -1) {
-            throw std::runtime_error("Can't find body: " + link_name);
-        }
+        const int link_id = link_body_ids_[i];
 
         Eigen::Map<const Eigen::Vector3d> pos(model_->body_pos + 3 * link_id);
         
@@ -374,6 +422,55 @@ Fr3Mujoco::KinematicsResult Fr3Mujoco::evaluateKinematics(
     kinematics_result.cartesian_jacobian_dot = J_c_dot;
 
     return kinematics_result;
+}
+
+Fr3Mujoco::LinkPointKinematics
+Fr3Mujoco::evaluateLinkPointKinematics(
+    const std::size_t link_index,
+    const Eigen::Vector3d& point_position,
+    const JointVector& joint_pos,
+    const JointVector& joint_vel
+) const{
+    if (link_index >= kDof) {
+        throw std::out_of_range("FR3 link index is out of range.");
+    }
+    if (!point_position.allFinite()) {
+        throw std::invalid_argument(
+            "FR3 link point position must be finite."
+        );
+    }
+
+    const PoEKinematicsResult poe_result =
+        computePoEKinematics(joint_pos, joint_vel);
+    const SpatialJacobian& spatial_jacobian =
+        poe_result.spatial_jacobian;
+    const SpatialJacobian& spatial_jacobian_dot =
+        poe_result.spatial_jacobian_dot.value();
+
+    LinkPointKinematics result;
+    result.position = point_position;
+    result.position_jacobian = PositionJacobian::Zero(3, kDof);
+    PositionJacobian position_jacobian_dot =
+        PositionJacobian::Zero(3, kDof);
+
+    const Eigen::Index affected_joint_count =
+        static_cast<Eigen::Index>(link_index + 1);
+    result.position_jacobian.leftCols(affected_joint_count) =
+        spatial_jacobian.bottomLeftCorner(3, affected_joint_count)
+        - math::so3::hat(point_position)
+            * spatial_jacobian.topLeftCorner(3, affected_joint_count);
+
+    const Eigen::Vector3d point_velocity =
+        result.position_jacobian * joint_vel;
+    position_jacobian_dot.leftCols(affected_joint_count) =
+        spatial_jacobian_dot.bottomLeftCorner(3, affected_joint_count)
+        - math::so3::hat(point_velocity)
+            * spatial_jacobian.topLeftCorner(3, affected_joint_count)
+        - math::so3::hat(point_position)
+            * spatial_jacobian_dot.topLeftCorner(3, affected_joint_count);
+    result.jacobian_dot_times_velocity =
+        position_jacobian_dot * joint_vel;
+    return result;
 }
 
 }// fr3 namespace

@@ -39,6 +39,7 @@ public:
         const Eigen::Vector3d& start_position,
         const Eigen::Vector3d& end_position
     );
+    double period() const;
 
     CartesianReference sample(double t) const;
 

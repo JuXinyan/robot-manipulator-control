@@ -48,7 +48,7 @@ private:
 
     trajectory::EllipseTrajectory trajectory_;
 
-    EllipseTrajectoryOverlay overlay_;
+    TrajectoryOverlay overlay_;
 
     Eigen::Matrix3d desired_orientation_;
     Eigen::Vector3d desired_angular_velocity_ = Eigen::Vector3d::Zero();

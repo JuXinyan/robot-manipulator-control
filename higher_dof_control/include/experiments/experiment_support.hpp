@@ -193,10 +193,15 @@ void writeJacobianDiagnosticsLogSample(
     const diagnostics::JacobianDiagnostics& jacobian_diagnostics
 );
 
-class EllipseTrajectoryOverlay {
+class TrajectoryOverlay {
 public:
-    explicit EllipseTrajectoryOverlay(
+    explicit TrajectoryOverlay(
         const trajectory::EllipseTrajectory& trajectory,
+        std::size_t segment_count = 100
+    );
+
+    explicit TrajectoryOverlay(
+        const trajectory::LinearOscillationTrajectory& trajectory,
         std::size_t segment_count = 100
     );
 

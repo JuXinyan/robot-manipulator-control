@@ -51,6 +51,7 @@ MujocoViewer::MujocoViewer(
     camera_.lookat[1] = 0.0;
     camera_.lookat[2] = 0.45;
     mjv_defaultOption(&option_);
+    option_.frame = mjFRAME_WORLD;
     // Collision geoms are still active in physics, but the visual meshes in
     // group 2 already provide the same visible robot surface.
     option_.geomgroup[3] = 0;
