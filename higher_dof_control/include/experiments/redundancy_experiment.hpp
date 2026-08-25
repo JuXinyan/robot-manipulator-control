@@ -23,15 +23,14 @@ enum class RedundancyMode{
 struct RedundancyExperimentConfig : ExperimentConfig {
     RedundancyExperimentConfig()
     {
-        angular_frequency = 100.0 / 180.0 * std::numbers::pi;
-
-        ellipse_axes_length = Eigen::Vector2d(0.2, 0.14);
-        ellipse_shift_distances = Eigen::Vector3d(-0.08, -0.05, 0.16);
-        ellipse_rotation_degrees = Eigen::Vector3d(15.0, 60.0, 15.0);
     }
-
     Eigen::Vector3d position_kp = Eigen::Vector3d(4500.0, 4500.0, 4500.0);
     Eigen::Vector3d position_kd = Eigen::Vector3d(500.0, 500.0, 500.0);
+    Eigen::Vector3d orientation_kp = Eigen::Vector3d(1000.0, 1000.0, 1000.0);
+    Eigen::Vector3d orientation_kd = Eigen::Vector3d(50.0, 50.0, 50.0);
+
+    double position_task_weight = 1.0;
+    double orientation_task_weight = 1.0;
 
     RedundancyMode redundancy_mode = RedundancyMode::Disabled;
 
@@ -68,11 +67,13 @@ private:
 
     robot::JointLimits joint_limits_;
 
-    controllers::CartesianPositionController controller_;
+    controllers::CartesianController controller_;
 
     trajectory::EllipseTrajectory trajectory_;
 
     EllipseTrajectoryOverlay overlay_;
+
+    Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
 
     std::ofstream log_file_;
 };

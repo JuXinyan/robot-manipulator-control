@@ -51,7 +51,9 @@ public:
         const Eigen::Matrix3d& stiffness,
         const Eigen::Matrix3d& damping,
         const Eigen::Matrix3d& orientation_stiffness,
-        const Eigen::Matrix3d& orientation_damping);
+        const Eigen::Matrix3d& orientation_damping,
+        double position_task_weight = 1.0,
+        double orientation_task_weight = 1.0);
 
     Eigen::VectorXd computeTaskTorque(
         const Eigen::Vector3d& desired_position,
@@ -78,6 +80,8 @@ private:
 
     Eigen::Matrix3d orientation_stiffness_;
     Eigen::Matrix3d orientation_damping_;
+    double position_task_weight_;
+    double orientation_task_weight_;
 };
 
 }// namespace controllers

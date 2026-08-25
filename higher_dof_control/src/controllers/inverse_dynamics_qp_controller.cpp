@@ -9,6 +9,7 @@
 #include <Eigen/Eigenvalues>
 
 #include "math/osqp_solver.hpp"
+#include "math/so3.hpp"
 #include "objectives/joint_objectives.hpp"
 #include "robot/joint_limits.hpp"
 
@@ -99,11 +100,11 @@ void validateControllerInput(
     const Eigen::Ref<const Eigen::VectorXd>& joint_position,
     const Eigen::Ref<const Eigen::VectorXd>& joint_velocity,
     const Eigen::Ref<
-        const Eigen::Matrix<double, 3, Eigen::Dynamic>
-        >& position_jacobian,
+        const Eigen::Matrix<double, 6, Eigen::Dynamic>
+        >& cartesian_jacobian,
     const Eigen::Ref<
-        const Eigen::Matrix<double, 3, Eigen::Dynamic>
-        >& position_jacobian_dot,
+        const Eigen::Matrix<double, 6, Eigen::Dynamic>
+        >& cartesian_jacobian_dot,
     const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
     const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
     const Eigen::Index expected_joint_count,
@@ -113,8 +114,8 @@ void validateControllerInput(
     if (
         joint_position.size() != expected_joint_count ||
         joint_velocity.size() != expected_joint_count ||
-        position_jacobian.cols() != expected_joint_count ||
-        position_jacobian_dot.cols() != expected_joint_count ||
+        cartesian_jacobian.cols() != expected_joint_count ||
+        cartesian_jacobian_dot.cols() != expected_joint_count ||
         mass_matrix.rows() != expected_joint_count ||
         mass_matrix.cols() != expected_joint_count ||
         bias_torque.size() != expected_joint_count
@@ -126,8 +127,8 @@ void validateControllerInput(
     if (
         !joint_position.allFinite() ||
         !joint_velocity.allFinite() ||
-        !position_jacobian.allFinite() ||
-        !position_jacobian_dot.allFinite() ||
+        !cartesian_jacobian.allFinite() ||
+        !cartesian_jacobian_dot.allFinite() ||
         !mass_matrix.allFinite() ||
         !bias_torque.allFinite()
     ) {
@@ -168,24 +169,43 @@ void validateControllerInput(
 namespace controllers{
 
 InverseDynamicsQpController::InverseDynamicsQpController(
-    const Eigen::Matrix3d& stiffness,
-    const Eigen::Matrix3d& damping,
+    const Eigen::Matrix3d& position_stiffness,
+    const Eigen::Matrix3d& position_damping,
+    const Eigen::Matrix3d& orientation_stiffness,
+    const Eigen::Matrix3d& orientation_damping,
+    double position_task_weight,
+    double orientation_task_weight,
     const robot::JointLimits& joint_limits,
     double centering_gain,
     double nullspace_damping
 )
-    : stiffness_(stiffness),
-      damping_(damping),
+    : position_stiffness_(position_stiffness),
+      position_damping_(position_damping),
+      orientation_stiffness_(orientation_stiffness),
+      orientation_damping_(orientation_damping),
+      position_task_weight_(position_task_weight),
+      orientation_task_weight_(orientation_task_weight),
       joint_limits_(joint_limits),
       centering_gain_(centering_gain),
       nullspace_damping_(nullspace_damping),
       qp_solver_()
 {
-    if (!stiffness_.allFinite() ||
-        !damping_.allFinite()) 
+    if (!position_stiffness_.allFinite() ||
+        !position_damping_.allFinite() ||
+        !orientation_stiffness_.allFinite() ||
+        !orientation_damping_.allFinite())
     {
         throw std::invalid_argument(
             "Controller gains must contain only finite values."
+        );
+    }
+    if (!std::isfinite(position_task_weight_) ||
+        !std::isfinite(orientation_task_weight_) ||
+        position_task_weight_ <= 0.0 ||
+        orientation_task_weight_ <= 0.0)
+    {
+        throw std::invalid_argument(
+            "Cartesian task weights must be finite and positive."
         );
     }
     if (!std::isfinite(centering_gain_) ||
@@ -204,16 +224,21 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
     const Eigen::Vector3d& desired_position,
     const Eigen::Vector3d& desired_velocity,
     const Eigen::Vector3d& desired_acceleration,
+    const Eigen::Matrix3d& desired_orientation,
+    const Eigen::Vector3d& desired_angular_velocity,
+    const Eigen::Vector3d& desired_angular_acceleration,
     const Eigen::Vector3d& current_position,
     const Eigen::Vector3d& current_velocity,
+    const Eigen::Matrix3d& current_orientation,
+    const Eigen::Vector3d& current_angular_velocity,
     const Eigen::Ref<const Eigen::VectorXd>& joint_position,
     const Eigen::Ref<const Eigen::VectorXd>& joint_velocity,
     const Eigen::Ref<
-        const Eigen::Matrix<double, 3, Eigen::Dynamic>
-        >& position_jacobian,
+        const Eigen::Matrix<double, 6, Eigen::Dynamic>
+        >& cartesian_jacobian,
     const Eigen::Ref<
-        const Eigen::Matrix<double, 3, Eigen::Dynamic>
-        >& position_jacobian_dot,
+        const Eigen::Matrix<double, 6, Eigen::Dynamic>
+        >& cartesian_jacobian_dot,
     const Eigen::Ref<const Eigen::MatrixXd>& mass_matrix,
     const Eigen::Ref<const Eigen::VectorXd>& bias_torque,
     double control_timestep,
@@ -224,7 +249,7 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
 
     validateControllerInput(
         joint_position, joint_velocity,
-        position_jacobian, position_jacobian_dot,
+        cartesian_jacobian, cartesian_jacobian_dot,
         mass_matrix,
         bias_torque,
         joint_count,
@@ -234,12 +259,28 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
 
     const Eigen::Vector3d position_error = desired_position - current_position;
     const Eigen::Vector3d velocity_error = desired_velocity - current_velocity;
+    const Eigen::Vector3d orientation_error = math::so3::vee(
+        0.5 * (desired_orientation * current_orientation.transpose()
+            - current_orientation * desired_orientation.transpose())
+    );
+    const Eigen::Vector3d angular_velocity_error =
+        desired_angular_velocity - current_angular_velocity;
 
-    const Eigen::Vector3d commanded_acceleration = desired_acceleration
-        + stiffness_ * position_error + damping_ * velocity_error;
+    // Cartesian Jacobian and task vectors use [angular; linear] ordering.
+    Eigen::Matrix<double, 6, 1> commanded_acceleration;
+    commanded_acceleration.head<3>() = desired_angular_acceleration
+        + orientation_stiffness_ * orientation_error
+        + orientation_damping_ * angular_velocity_error;
+    commanded_acceleration.tail<3>() = desired_acceleration
+        + position_stiffness_ * position_error
+        + position_damping_ * velocity_error;
 
-    const Eigen::Vector3d task_target = commanded_acceleration
-        - position_jacobian_dot * joint_velocity;
+    const Eigen::Matrix<double, 6, 1> task_target = commanded_acceleration
+        - cartesian_jacobian_dot * joint_velocity;
+
+    Eigen::Matrix<double, 6, 1> task_weights;
+    task_weights.head<3>().setConstant(orientation_task_weight_);
+    task_weights.tail<3>().setConstant(position_task_weight_);
 
     const Eigen::VectorXd centering_gradient =
         objectives::jointCenteringCostGradient(
@@ -254,11 +295,13 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeTaskTorque(
     const double regularization = damping_factor * damping_factor;
 
     // 1. Hessian
-    const Eigen::MatrixXd hessian = position_jacobian.transpose() * position_jacobian
+    const Eigen::MatrixXd hessian = cartesian_jacobian.transpose()
+            * task_weights.asDiagonal() * cartesian_jacobian
             + regularization * Eigen::MatrixXd::Identity(joint_count, joint_count);
 
     // 2. Gradient
-    const Eigen::VectorXd gradient = -position_jacobian.transpose() * task_target
+    const Eigen::VectorXd gradient = -cartesian_jacobian.transpose()
+            * task_weights.asDiagonal() * task_target
             - regularization * preferred_joint_acceleration;
 
     // 3. Constraint matrices, two Bounds

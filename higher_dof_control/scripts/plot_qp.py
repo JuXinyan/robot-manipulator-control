@@ -49,6 +49,13 @@ TARGET_COLUMNS = [
     for index in range(1, 4)
 ]
 
+ORIENTATION_ERROR_COLUMNS = [
+    "orientation_error_x",
+    "orientation_error_y",
+    "orientation_error_z",
+    "orientation_error_norm",
+]
+
 JOINT_POSITION_COLUMNS = [
     f"current_q{index}"
     for index in range(1, 8)
@@ -330,6 +337,7 @@ def load_experiment(
         "time",
         *POSITION_COLUMNS,
         *TARGET_COLUMNS,
+        *ORIENTATION_ERROR_COLUMNS,
         *JOINT_POSITION_COLUMNS,
         *JOINT_VELOCITY_COLUMNS,
         *ACTUAL_JOINT_ACCELERATION_COLUMNS,
@@ -423,6 +431,10 @@ def load_experiment(
         * 1000.0
     )
 
+    data["orientation_error_deg"] = np.rad2deg(
+        data["orientation_error_norm"]
+    )
+
     joint_velocity = (
         data[JOINT_VELOCITY_COLUMNS]
         .to_numpy(dtype=float)
@@ -462,6 +474,7 @@ def load_redundancy_experiment(
         "time",
         *POSITION_COLUMNS,
         *TARGET_COLUMNS,
+        *ORIENTATION_ERROR_COLUMNS,
         *JOINT_POSITION_COLUMNS,
         *ACTUAL_JOINT_ACCELERATION_COLUMNS,
     ]
@@ -515,6 +528,10 @@ def load_redundancy_experiment(
             axis=1,
         )
         * 1000.0
+    )
+
+    data["orientation_error_deg"] = np.rad2deg(
+        data["orientation_error_norm"]
     )
 
     return data
@@ -873,17 +890,21 @@ def plot_redundancy_comparison(
     output_directory: Path,
     start_time: float,
 ) -> None:
-    figure, axes = plt.subplots(
-        2,
-        2,
-        figsize=(13, 9),
+    figure, axes = plt.subplot_mosaic(
+        [
+            ["position", "orientation"],
+            ["centering", "joint4_acceleration"],
+            ["acceleration_utilization", "acceleration_utilization"],
+        ],
+        figsize=(14, 12),
         layout="constrained",
     )
 
-    error_axis = axes[0, 0]
-    centering_axis = axes[0, 1]
-    acceleration_axis = axes[1, 0]
-    utilization_axis = axes[1, 1]
+    error_axis = axes["position"]
+    orientation_axis = axes["orientation"]
+    centering_axis = axes["centering"]
+    acceleration_axis = axes["joint4_acceleration"]
+    utilization_axis = axes["acceleration_utilization"]
 
     qp_window = analysis_window(
         qp_data,
@@ -930,6 +951,42 @@ def plot_redundancy_comparison(
     )
     error_axis.set_ylim(bottom=0.0)
     error_axis.legend()
+
+    for data, color, label in (
+        (
+            redundancy_window,
+            SECONDARY_COLOR,
+            "DLS redundancy",
+        ),
+        (
+            qp_window,
+            PRIMARY_COLOR,
+            "Inverse-dynamics QP",
+        ),
+    ):
+        rms_error = np.sqrt(
+            np.mean(
+                data["orientation_error_deg"]**2
+            )
+        )
+
+        orientation_axis.plot(
+            data["time"],
+            data["orientation_error_deg"],
+            color=color,
+            label=(
+                f"{label} "
+                f"(RMS {rms_error:.2f}°)"
+            ),
+        )
+
+    orientation_axis.set_xlabel("Time [s]")
+    orientation_axis.set_ylabel("Orientation error [deg]")
+    orientation_axis.set_title(
+        r"Orientation error $\|e_R\|_2$"
+    )
+    orientation_axis.set_ylim(bottom=0.0)
+    orientation_axis.legend()
 
     centering_axis.plot(
         redundancy_data["time"],
@@ -1890,6 +1947,10 @@ def save_summaries(
         window["position_error_mm"]
         .to_numpy(dtype=float)
     )
+    orientation_error = (
+        window["orientation_error_deg"]
+        .to_numpy(dtype=float)
+    )
 
     condition = (
         window["condition_number"]
@@ -1923,6 +1984,8 @@ def save_summaries(
                 "RMS tracking error [mm]",
                 "95th-percentile tracking error [mm]",
                 "Maximum tracking error [mm]",
+                "RMS orientation error [deg]",
+                "Maximum orientation error [deg]",
                 "Peak position utilization [%]",
                 "Peak velocity utilization [%]",
                 "Peak acceleration utilization [%]",
@@ -1955,6 +2018,18 @@ def save_summaries(
                 float(
                     np.max(
                         tracking_error
+                    )
+                ),
+                float(
+                    np.sqrt(
+                        np.mean(
+                            orientation_error**2
+                        )
+                    )
+                ),
+                float(
+                    np.max(
+                        orientation_error
                     )
                 ),
                 100.0

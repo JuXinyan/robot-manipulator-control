@@ -75,7 +75,7 @@ int main()
         simulation::SimulationRunner runner(model, data, viewer);
 
         const ControlMethod experiment_modes[] = {
-                // ControlMethod::DampedLeastSquares, 
+                ControlMethod::DampedLeastSquares, 
                 ControlMethod::InverseDynamicsQp};
         constexpr double experiment_duration = 25.0;
 

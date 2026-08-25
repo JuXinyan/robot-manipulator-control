@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "kinematics/nullspace.hpp"
+#include "math/so3.hpp"
 #include "objectives/joint_objectives.hpp"
 #include "diagnostics/jacobian_diagnostics.hpp"
 
@@ -14,8 +15,13 @@ RedundancyExperiment::RedundancyExperiment(
 )
     : robot_(robot),
       config_(std::move(config)),
-      controller_(config_.position_kp.asDiagonal(),
-                config_.position_kd.asDiagonal()),
+      controller_(
+          config_.position_kp.asDiagonal(),
+          config_.position_kd.asDiagonal(),
+          config_.orientation_kp.asDiagonal(),
+          config_.orientation_kd.asDiagonal(),
+          config_.position_task_weight,
+          config_.orientation_task_weight),
       trajectory_(
           makeHomeCenteredEllipse(
               robot_,
@@ -31,6 +37,9 @@ RedundancyExperiment::RedundancyExperiment(
 void RedundancyExperiment::onStart()
 {
     robot_.setPosition(config_.home_configuration);
+    desired_orientation_ = robot_.evaluateKinematics(
+        robot_.q()
+    ).T_ee.block<3, 3>(0, 0);
     openFreshLog(log_file_, config_.log_path);
     writeLogHeader();
 }
@@ -79,6 +88,10 @@ void RedundancyExperiment::writeLogHeader()
     for (int index = 0; index < 3; ++index) {
         log_file_ << ",cartesian_target" << index + 1;
     }
+    log_file_ << ",orientation_error_x"
+              << ",orientation_error_y"
+              << ",orientation_error_z"
+              << ",orientation_error_norm";
     log_file_ << ",centering_cost";
     
     // Jacobian Analysis
@@ -100,11 +113,16 @@ void RedundancyExperiment::onControlStep(double simulation_time)
     const Eigen::Matrix4d transformation = kinematics.T_ee;
     const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
         kinematics.cartesian_jacobian;
+    // Cartesian Jacobian rows are ordered as [angular; linear].
     const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
         cartesian_jacobian.bottomRows<3>();
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> angular_jacobian =
+        cartesian_jacobian.topRows<3>();
 
     const Eigen::Vector3d position = transformation.block<3, 1>(0, 3);
     const Eigen::Vector3d velocity = position_jacobian * dq;
+    const Eigen::Matrix3d orientation = transformation.block<3, 3>(0, 0);
+    const Eigen::Vector3d angular_velocity = angular_jacobian * dq;
 
     Eigen::VectorXd nullspace_torque = Eigen::VectorXd::Zero(q.size());
     Eigen::MatrixXd null_space_projector;
@@ -123,12 +141,12 @@ void RedundancyExperiment::onControlStep(double simulation_time)
                 );
             if (config_.redundancy_mode == experiments::RedundancyMode::MoorePenrose) {
                 null_space_projector = kinematics::nullSpaceProjector(
-                                position_jacobian,
+                                cartesian_jacobian,
                                 config_.moore_penrose_relative_tolerance);
             }
             else {
                 null_space_projector = kinematics::dampedNullSpaceProjector(
-                                position_jacobian,
+                                cartesian_jacobian,
                                 config_.damped_least_squares_damping_factor);
             }
             const Eigen::VectorXd secondary_torque =
@@ -143,7 +161,9 @@ void RedundancyExperiment::onControlStep(double simulation_time)
     robot_.setTorque(controller_.computeTaskTorque(
             desired_position, desired_velocity,
             position, velocity,
-            position_jacobian)
+            desired_orientation_, Eigen::Vector3d::Zero(),
+            orientation, angular_velocity,
+            position_jacobian, angular_jacobian)
         + nullspace_torque
         + robot_.biasCompensation()
     );
@@ -158,6 +178,12 @@ void RedundancyExperiment::onFrame(double simulation_time)
     const auto kinematics =robot_.evaluateKinematics(q);
 
     const Eigen::Vector3d cartesian_target = trajectory_.sample(simulation_time).position;
+    const Eigen::Matrix3d orientation =
+        kinematics.T_ee.block<3, 3>(0, 0);
+    const Eigen::Vector3d orientation_error = math::so3::vee(
+        0.5 * (desired_orientation_ * orientation.transpose()
+            - orientation * desired_orientation_.transpose())
+    );
 
     const double centering_cost =
         objectives::jointCenteringCost(
@@ -168,10 +194,8 @@ void RedundancyExperiment::onFrame(double simulation_time)
 
     const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
         kinematics.cartesian_jacobian;
-    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
-        cartesian_jacobian.bottomRows<3>();
     const diagnostics::JacobianDiagnostics jacobian_diagnostics = 
-        diagnostics::analyzeJacobian(position_jacobian,
+        diagnostics::analyzeJacobian(cartesian_jacobian,
                     config_.moore_penrose_relative_tolerance);
 
     log_file_ << simulation_time;
@@ -192,6 +216,10 @@ void RedundancyExperiment::onFrame(double simulation_time)
     for (int index = 0; index < 3; ++index) {
         log_file_ << "," << cartesian_target(index);
     }
+    for (int index = 0; index < 3; ++index) {
+        log_file_ << "," << orientation_error(index);
+    }
+    log_file_ << "," << orientation_error.norm();
     log_file_ << "," << centering_cost;
 
     log_file_ << "," << jacobian_diagnostics.min_singular_value;

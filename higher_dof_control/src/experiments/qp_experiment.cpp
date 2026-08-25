@@ -4,6 +4,7 @@
 
 #include "diagnostics/jacobian_diagnostics.hpp"
 #include "kinematics/nullspace.hpp"
+#include "math/so3.hpp"
 #include "objectives/joint_objectives.hpp"
 namespace experiments {
 
@@ -16,6 +17,10 @@ QpExperiment::QpExperiment(
       controller_(
           config_.position_kp.asDiagonal().toDenseMatrix(),
           config_.position_kd.asDiagonal().toDenseMatrix(),
+          config_.orientation_kp.asDiagonal().toDenseMatrix(),
+          config_.orientation_kd.asDiagonal().toDenseMatrix(),
+          config_.position_task_weight,
+          config_.orientation_task_weight,
           robot_.jointLimits(),
           config_.centering_gain,
           config_.nullspace_damping
@@ -35,6 +40,9 @@ QpExperiment::QpExperiment(
 void QpExperiment::onStart()
 {
     robot_.setPosition(config_.home_configuration);
+    desired_orientation_ = robot_.evaluateKinematics(
+        robot_.q()
+    ).T_ee.block<3, 3>(0, 0);
     openFreshLog(log_file_, config_.log_path);
     writeLogHeader();
 }
@@ -65,6 +73,10 @@ void QpExperiment::writeLogHeader()
     for (int index = 0; index < 3; ++index) {
         log_file_ << ",cartesian_target" << index + 1;
     }
+    log_file_ << ",orientation_error_x"
+              << ",orientation_error_y"
+              << ",orientation_error_z"
+              << ",orientation_error_norm";
     for (Eigen::Index index = 0;
          index < config_.home_configuration.size();
          ++index) {
@@ -102,13 +114,15 @@ void QpExperiment::onControlStep(double simulation_time)
 
     const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
         cartesian_jacobian.bottomRows<3>();
-    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian_dot =
-        cartesian_jacobian_dot.bottomRows<3>();
+    const Eigen::Matrix<double, 3, Eigen::Dynamic> angular_jacobian =
+        cartesian_jacobian.topRows<3>();
 
     const double regularization = 0.1;
 
     const Eigen::Vector3d position = transformation.block<3, 1>(0, 3);
     const Eigen::Vector3d velocity = position_jacobian * dq;
+    const Eigen::Matrix3d orientation = transformation.block<3, 3>(0, 0);
+    const Eigen::Vector3d angular_velocity = angular_jacobian * dq;
 
     const Eigen::MatrixXd mass_matrix = robot_.massMatrix();
     const Eigen::VectorXd bias_torque = robot_.biasCompensation();
@@ -116,10 +130,13 @@ void QpExperiment::onControlStep(double simulation_time)
     latest_control_result_ =
         controller_.computeTaskTorque(
             desired_position, desired_velocity, desired_acceleration,
+            desired_orientation_,
+            Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
             position, velocity,
+            orientation, angular_velocity,
             q, dq,
-            position_jacobian,
-            position_jacobian_dot,
+            cartesian_jacobian,
+            cartesian_jacobian_dot,
             mass_matrix,
             bias_torque,
             robot_.timeStep(),
@@ -137,13 +154,17 @@ void QpExperiment::onFrame(double simulation_time)
     const auto kinematics =robot_.evaluateKinematics(q);
 
     const Eigen::Vector3d cartesian_target = trajectory_.sample(simulation_time).position;
+    const Eigen::Matrix3d orientation =
+        kinematics.T_ee.block<3, 3>(0, 0);
+    const Eigen::Vector3d orientation_error = math::so3::vee(
+        0.5 * (desired_orientation_ * orientation.transpose()
+            - orientation * desired_orientation_.transpose())
+    );
 
     const Eigen::Matrix<double, 6, Eigen::Dynamic> cartesian_jacobian =
         kinematics.cartesian_jacobian;
-    const Eigen::Matrix<double, 3, Eigen::Dynamic> position_jacobian =
-        cartesian_jacobian.bottomRows<3>();
     const diagnostics::JacobianDiagnostics jacobian_diagnostics =
-        diagnostics::analyzeJacobian(position_jacobian,
+        diagnostics::analyzeJacobian(cartesian_jacobian,
                     config_.moore_penrose_relative_tolerance);
 
     log_file_ << simulation_time;
@@ -164,6 +185,10 @@ void QpExperiment::onFrame(double simulation_time)
     for (int index = 0; index < 3; ++index) {
         log_file_ << "," << cartesian_target(index);
     }
+    for (int index = 0; index < 3; ++index) {
+        log_file_ << "," << orientation_error(index);
+    }
+    log_file_ << "," << orientation_error.norm();
     for (Eigen::Index index = 0;
          index < latest_control_result_.joint_acceleration.size();
          ++index) {

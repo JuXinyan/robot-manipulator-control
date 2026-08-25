@@ -17,11 +17,11 @@ namespace experiments {
 struct ExperimentConfig {
     Eigen::VectorXd home_configuration;
 
-    double angular_frequency = 70.0 / 180.0 * std::numbers::pi;
+    double angular_frequency = 100.0 / 180.0 * std::numbers::pi;
 
-    Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.05, 0.01);
-    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.08, -0.01, -0.02);
-    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(15.0, 20.0, 0.0);
+    Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.17, 0.25);
+    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.1, -0.05, +0.02);
+    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(- 15.0, 20.0, 15.0);
 };
 
 trajectory::EllipseTrajectory makeHomeCenteredEllipse(
