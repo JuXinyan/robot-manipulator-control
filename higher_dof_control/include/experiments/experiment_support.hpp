@@ -53,6 +53,37 @@ struct ControlStepLogSample {
     Eigen::VectorXd commanded_joint_acceleration;
     double solver_time_us = 0.0;
     double solver_status = 0.0;
+    double control_step_time_us = 0.0;
+    double evaluate_link_point_kinematics_time_us = 0.0;
+    double hocbf_constraint_construction_time_us = 0.0;
+    double analytical_closest_parameter_extraction_time_us = 0.0;
+    double analytical_feature_classification_time_us = 0.0;
+    double analytical_cached_endpoint_kinematics_access_time_us = 0.0;
+    double analytical_interpolation_time_us = 0.0;
+    double analytical_derivative_perturbation_checks_time_us = 0.0;
+    double nominal_qp_solve_time_us = 0.0;
+    double fallback_qp_solve_time_us = 0.0;
+    double active_link_count = 0.0;
+    double numerical_link_point_slow_path_count = 0.0;
+    double numerical_link_point_fallback_count = 0.0;
+    double fallback_activated = 0.0;
+};
+
+struct ControlStepProfiling {
+    double control_step_time_us = 0.0;
+    double evaluate_link_point_kinematics_time_us = 0.0;
+    double hocbf_constraint_construction_time_us = 0.0;
+    double analytical_closest_parameter_extraction_time_us = 0.0;
+    double analytical_feature_classification_time_us = 0.0;
+    double analytical_cached_endpoint_kinematics_access_time_us = 0.0;
+    double analytical_interpolation_time_us = 0.0;
+    double analytical_derivative_perturbation_checks_time_us = 0.0;
+    double nominal_qp_solve_time_us = 0.0;
+    double fallback_qp_solve_time_us = 0.0;
+    double active_link_count = 0.0;
+    double numerical_link_point_slow_path_count = 0.0;
+    double numerical_link_point_fallback_count = 0.0;
+    double fallback_activated = 0.0;
 };
 
 class ExperimentLog {
@@ -73,7 +104,8 @@ public:
         double solver_time_us,
         double solver_status,
         const Eigen::Vector3d& position_error,
-        const Eigen::Vector3d& orientation_error
+        const Eigen::Vector3d& orientation_error,
+        const ControlStepProfiling& profiling = {}
     );
 
     void completePhysicsStep(
@@ -104,6 +136,33 @@ private:
         std::size_t solver_sample_count = 0;
         double solver_time_sum_us = 0.0;
         double solver_time_max_us = 0.0;
+        double control_step_time_sum_us = 0.0;
+        double control_step_time_max_us = 0.0;
+        double evaluate_link_point_kinematics_time_sum_us = 0.0;
+        double evaluate_link_point_kinematics_time_max_us = 0.0;
+        double hocbf_constraint_construction_time_sum_us = 0.0;
+        double hocbf_constraint_construction_time_max_us = 0.0;
+        double analytical_closest_parameter_extraction_time_sum_us = 0.0;
+        double analytical_closest_parameter_extraction_time_max_us = 0.0;
+        double analytical_feature_classification_time_sum_us = 0.0;
+        double analytical_feature_classification_time_max_us = 0.0;
+        double analytical_cached_endpoint_kinematics_access_time_sum_us = 0.0;
+        double analytical_cached_endpoint_kinematics_access_time_max_us = 0.0;
+        double analytical_interpolation_time_sum_us = 0.0;
+        double analytical_interpolation_time_max_us = 0.0;
+        double analytical_derivative_perturbation_checks_time_sum_us = 0.0;
+        double analytical_derivative_perturbation_checks_time_max_us = 0.0;
+        double numerical_link_point_slow_path_count_sum = 0.0;
+        double numerical_link_point_slow_path_count_max = 0.0;
+        double nominal_qp_solve_time_sum_us = 0.0;
+        double nominal_qp_solve_time_max_us = 0.0;
+        double fallback_qp_solve_time_sum_us = 0.0;
+        double fallback_qp_solve_time_max_us = 0.0;
+        double active_link_count_sum = 0.0;
+        double active_link_count_max = 0.0;
+        double numerical_link_point_fallback_count_sum = 0.0;
+        double numerical_link_point_fallback_count_max = 0.0;
+        std::size_t fallback_activation_count = 0;
     };
 
     void writeCsv() const;

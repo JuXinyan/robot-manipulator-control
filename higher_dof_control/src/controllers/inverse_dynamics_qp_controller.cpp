@@ -1,7 +1,9 @@
 #include "controllers/inverse_dynamics_qp_controller.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include <Eigen/Dense>
@@ -14,6 +16,86 @@
 
 
 namespace {
+
+constexpr double kConstraintResidualTolerance = 1e-5;
+constexpr double kSafetyFallbackBrakingGain = 10.0;
+
+struct QpSolveAttempt {
+    Eigen::VectorXd joint_acceleration;
+    double solve_time_us = 0.0;
+    double max_constraint_violation =
+        std::numeric_limits<double>::infinity();
+    bool succeeded = false;
+};
+
+double maximumConstraintViolation(
+    const Eigen::Ref<const Eigen::MatrixXd>& constraint_matrix,
+    const Eigen::Ref<const Eigen::VectorXd>& lower_bound,
+    const Eigen::Ref<const Eigen::VectorXd>& upper_bound,
+    const Eigen::Ref<const Eigen::VectorXd>& solution
+) {
+    if (!solution.allFinite()) {
+        return std::numeric_limits<double>::infinity();
+    }
+
+    const Eigen::VectorXd constraint_value =
+        constraint_matrix * solution;
+    if (!constraint_value.allFinite()) {
+        return std::numeric_limits<double>::infinity();
+    }
+
+    double maximum_violation = 0.0;
+    for (Eigen::Index index = 0;
+         index < constraint_value.size();
+         ++index) {
+        maximum_violation = std::max(
+            maximum_violation,
+            lower_bound(index) - constraint_value(index)
+        );
+        maximum_violation = std::max(
+            maximum_violation,
+            constraint_value(index) - upper_bound(index)
+        );
+    }
+    return std::max(0.0, maximum_violation);
+}
+
+QpSolveAttempt solveAndCheck(
+    math::qp::OsqpSolver& solver,
+    const Eigen::Ref<const Eigen::MatrixXd>& hessian,
+    const Eigen::Ref<const Eigen::VectorXd>& gradient,
+    const Eigen::Ref<const Eigen::MatrixXd>& constraint_matrix,
+    const Eigen::Ref<const Eigen::VectorXd>& lower_bound,
+    const Eigen::Ref<const Eigen::VectorXd>& upper_bound
+) {
+    QpSolveAttempt attempt;
+    const auto solve_start = std::chrono::steady_clock::now();
+    try {
+        attempt.joint_acceleration = solver.solve(
+            hessian,
+            gradient,
+            constraint_matrix,
+            lower_bound,
+            upper_bound
+        );
+        attempt.max_constraint_violation = maximumConstraintViolation(
+            constraint_matrix,
+            lower_bound,
+            upper_bound,
+            attempt.joint_acceleration
+        );
+        attempt.succeeded =
+            attempt.max_constraint_violation
+            <= kConstraintResidualTolerance;
+    } catch (const std::exception&) {
+        attempt.succeeded = false;
+    }
+    const auto solve_end = std::chrono::steady_clock::now();
+    attempt.solve_time_us = std::chrono::duration<double, std::micro>(
+        solve_end - solve_start
+    ).count();
+    return attempt;
+}
 
 void validateJointLimits(
     const robot::JointLimits& joint_limits
@@ -346,12 +428,6 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
             joint_limits_,
             control_timestep
         );
-    constraints::throwIfJointAccelerationBoundsInfeasible(
-        acceleration_bounds,
-        joint_state,
-        joint_limits_,
-        control_timestep
-    );
 
     Eigen::MatrixXd constraint_matrix(
         2 * joint_count + additional_constraint_capacity_,
@@ -399,25 +475,76 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
         ) = additional_constraints->upper_bounds;
     }
 
-    const auto solve_start = std::chrono::steady_clock::now();
-    const Eigen::VectorXd optimal_joint_acceleration =
-        qp_solver_.solve(
-            hessian,
-            gradient,
-            constraint_matrix,
-            lower_bound,
-            upper_bound
-        );
-    const auto solve_end = std::chrono::steady_clock::now();
-
     InverseDynamicsQpResult result;
+    const QpSolveAttempt nominal_attempt = solveAndCheck(
+        qp_solver_,
+        hessian,
+        gradient,
+        constraint_matrix,
+        lower_bound,
+        upper_bound
+    );
+    result.nominal_solve_time_us = nominal_attempt.solve_time_us;
+    result.nominal_max_constraint_violation =
+        nominal_attempt.max_constraint_violation;
 
-    result.joint_acceleration = optimal_joint_acceleration;
-    result.torque = mass_matrix * optimal_joint_acceleration + bias_torque;
-    result.solve_time_us = std::chrono::duration<double, std::micro>(
-        solve_end - solve_start
-    ).count();
-    result.solver_succeeded = true;
+    if (nominal_attempt.succeeded) {
+        result.joint_acceleration =
+            nominal_attempt.joint_acceleration;
+        result.torque = mass_matrix * result.joint_acceleration
+            + bias_torque;
+        result.solve_time_us = result.nominal_solve_time_us;
+        result.max_constraint_violation =
+            result.nominal_max_constraint_violation;
+        result.fallback_activation_count =
+            fallback_activation_count_;
+        result.status = InverseDynamicsQpStatus::NominalSuccess;
+        result.solver_succeeded = true;
+        return result;
+    }
+
+    ++fallback_activation_count_;
+    result.fallback_activated = true;
+    result.fallback_activation_count = fallback_activation_count_;
+
+    // 0.5 * ||qddot + K_brake * qdot||^2. All safety constraints
+    // remain unchanged; only nominal and secondary objectives are removed.
+    const Eigen::MatrixXd fallback_hessian =
+        Eigen::MatrixXd::Identity(joint_count, joint_count);
+    const Eigen::VectorXd fallback_gradient =
+        kSafetyFallbackBrakingGain * joint_velocity;
+    const QpSolveAttempt fallback_attempt = solveAndCheck(
+        qp_solver_,
+        fallback_hessian,
+        fallback_gradient,
+        constraint_matrix,
+        lower_bound,
+        upper_bound
+    );
+    result.fallback_solve_time_us = fallback_attempt.solve_time_us;
+    result.fallback_max_constraint_violation =
+        fallback_attempt.max_constraint_violation;
+    result.solve_time_us = result.nominal_solve_time_us
+        + result.fallback_solve_time_us;
+
+    if (fallback_attempt.succeeded) {
+        result.joint_acceleration =
+            fallback_attempt.joint_acceleration;
+        result.torque = mass_matrix * result.joint_acceleration
+            + bias_torque;
+        result.max_constraint_violation =
+            result.fallback_max_constraint_violation;
+        result.status =
+            InverseDynamicsQpStatus::SafetyFallbackSuccess;
+        result.solver_succeeded = true;
+        return result;
+    }
+
+    result.joint_acceleration = Eigen::VectorXd::Zero(joint_count);
+    result.torque = Eigen::VectorXd::Zero(joint_count);
+    result.max_constraint_violation =
+        result.fallback_max_constraint_violation;
+    result.status = InverseDynamicsQpStatus::CompleteFailure;
     return result;
 }
 

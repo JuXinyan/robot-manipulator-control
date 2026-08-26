@@ -30,7 +30,7 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     constraints::HocbfParameters hocbf;
     HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::Ellipse;
     double linear_cycle_period = 5.0;
-    Eigen::Vector3d linear_displacement = Eigen::Vector3d(-0.07, 0.4, -0.12);
+    Eigen::Vector3d linear_displacement = Eigen::Vector3d(-0.1, -0.44, -0.2);
     std::array<double, fr3::Fr3Mujoco::kDof> link_capsule_radii = {
         0.09, 0.09, 0.08, 0.08, 0.075, 0.07, 0.06
     };
@@ -48,7 +48,7 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     double orientation_task_weight = 1.2;
     double joint_acceleration_weight = 0.01;
 
-    double centering_gain = 8.0;
+    double centering_gain = 15.0;
     double nullspace_damping = 0.1;
 };
 
@@ -72,6 +72,8 @@ public:
 
     void drawOverlay(mjvScene* scene) override;
 
+    const ControlStepProfiling& latestProfiling() const;
+
 private:
     fr3::Fr3Mujoco& robot_;
 
@@ -86,6 +88,8 @@ private:
     std::optional<TrajectoryOverlay> overlay_;
 
     Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
+
+    ControlStepProfiling latest_profiling_;
 
     ExperimentLog log_;
 };

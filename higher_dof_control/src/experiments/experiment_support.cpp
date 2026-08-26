@@ -208,7 +208,8 @@ void ExperimentLog::beginControlStep(
     const double solver_time_us,
     const double solver_status,
     const Eigen::Vector3d& position_error,
-    const Eigen::Vector3d& orientation_error
+    const Eigen::Vector3d& orientation_error,
+    const ControlStepProfiling& profiling
 )
 {
     if (pending_sample_.has_value()) {
@@ -235,6 +236,29 @@ void ExperimentLog::beginControlStep(
     sample.commanded_joint_acceleration = commanded_joint_acceleration;
     sample.solver_time_us = solver_time_us;
     sample.solver_status = solver_status;
+    sample.control_step_time_us = profiling.control_step_time_us;
+    sample.evaluate_link_point_kinematics_time_us =
+        profiling.evaluate_link_point_kinematics_time_us;
+    sample.hocbf_constraint_construction_time_us =
+        profiling.hocbf_constraint_construction_time_us;
+    sample.analytical_closest_parameter_extraction_time_us =
+        profiling.analytical_closest_parameter_extraction_time_us;
+    sample.analytical_feature_classification_time_us =
+        profiling.analytical_feature_classification_time_us;
+    sample.analytical_cached_endpoint_kinematics_access_time_us =
+        profiling.analytical_cached_endpoint_kinematics_access_time_us;
+    sample.analytical_interpolation_time_us =
+        profiling.analytical_interpolation_time_us;
+    sample.analytical_derivative_perturbation_checks_time_us =
+        profiling.analytical_derivative_perturbation_checks_time_us;
+    sample.nominal_qp_solve_time_us = profiling.nominal_qp_solve_time_us;
+    sample.fallback_qp_solve_time_us = profiling.fallback_qp_solve_time_us;
+    sample.active_link_count = profiling.active_link_count;
+    sample.numerical_link_point_slow_path_count =
+        profiling.numerical_link_point_slow_path_count;
+    sample.numerical_link_point_fallback_count =
+        profiling.numerical_link_point_fallback_count;
+    sample.fallback_activated = profiling.fallback_activated;
     pending_sample_ = std::move(sample);
 
     summary_.position_error_squared_sum +=
@@ -276,6 +300,106 @@ void ExperimentLog::beginControlStep(
             summary_.solver_time_max_us,
             solver_time_us
         );
+    }
+    if (std::isfinite(sample.control_step_time_us)) {
+        summary_.control_step_time_sum_us += sample.control_step_time_us;
+        summary_.control_step_time_max_us = std::max(
+            summary_.control_step_time_max_us,
+            sample.control_step_time_us
+        );
+    }
+    if (std::isfinite(sample.evaluate_link_point_kinematics_time_us)) {
+        summary_.evaluate_link_point_kinematics_time_sum_us +=
+            sample.evaluate_link_point_kinematics_time_us;
+        summary_.evaluate_link_point_kinematics_time_max_us = std::max(
+            summary_.evaluate_link_point_kinematics_time_max_us,
+            sample.evaluate_link_point_kinematics_time_us
+        );
+    }
+    if (std::isfinite(sample.hocbf_constraint_construction_time_us)) {
+        summary_.hocbf_constraint_construction_time_sum_us +=
+            sample.hocbf_constraint_construction_time_us;
+        summary_.hocbf_constraint_construction_time_max_us = std::max(
+            summary_.hocbf_constraint_construction_time_max_us,
+            sample.hocbf_constraint_construction_time_us
+        );
+    }
+    const auto updateTiming = [](
+        const double value,
+        double& sum,
+        double& maximum
+    ) {
+        if (std::isfinite(value)) {
+            sum += value;
+            maximum = std::max(maximum, value);
+        }
+    };
+    updateTiming(
+        sample.analytical_closest_parameter_extraction_time_us,
+        summary_.analytical_closest_parameter_extraction_time_sum_us,
+        summary_.analytical_closest_parameter_extraction_time_max_us
+    );
+    updateTiming(
+        sample.analytical_feature_classification_time_us,
+        summary_.analytical_feature_classification_time_sum_us,
+        summary_.analytical_feature_classification_time_max_us
+    );
+    updateTiming(
+        sample.analytical_cached_endpoint_kinematics_access_time_us,
+        summary_.analytical_cached_endpoint_kinematics_access_time_sum_us,
+        summary_.analytical_cached_endpoint_kinematics_access_time_max_us
+    );
+    updateTiming(
+        sample.analytical_interpolation_time_us,
+        summary_.analytical_interpolation_time_sum_us,
+        summary_.analytical_interpolation_time_max_us
+    );
+    updateTiming(
+        sample.analytical_derivative_perturbation_checks_time_us,
+        summary_.analytical_derivative_perturbation_checks_time_sum_us,
+        summary_.analytical_derivative_perturbation_checks_time_max_us
+    );
+    if (std::isfinite(sample.nominal_qp_solve_time_us)) {
+        summary_.nominal_qp_solve_time_sum_us +=
+            sample.nominal_qp_solve_time_us;
+        summary_.nominal_qp_solve_time_max_us = std::max(
+            summary_.nominal_qp_solve_time_max_us,
+            sample.nominal_qp_solve_time_us
+        );
+    }
+    if (std::isfinite(sample.fallback_qp_solve_time_us)) {
+        summary_.fallback_qp_solve_time_sum_us +=
+            sample.fallback_qp_solve_time_us;
+        summary_.fallback_qp_solve_time_max_us = std::max(
+            summary_.fallback_qp_solve_time_max_us,
+            sample.fallback_qp_solve_time_us
+        );
+    }
+    if (std::isfinite(sample.active_link_count)) {
+        summary_.active_link_count_sum += sample.active_link_count;
+        summary_.active_link_count_max = std::max(
+            summary_.active_link_count_max,
+            sample.active_link_count
+        );
+    }
+    if (std::isfinite(sample.numerical_link_point_fallback_count)) {
+        summary_.numerical_link_point_fallback_count_sum +=
+            sample.numerical_link_point_fallback_count;
+        summary_.numerical_link_point_fallback_count_max = std::max(
+            summary_.numerical_link_point_fallback_count_max,
+            sample.numerical_link_point_fallback_count
+        );
+    }
+    if (std::isfinite(sample.numerical_link_point_slow_path_count)) {
+        summary_.numerical_link_point_slow_path_count_sum +=
+            sample.numerical_link_point_slow_path_count;
+        summary_.numerical_link_point_slow_path_count_max = std::max(
+            summary_.numerical_link_point_slow_path_count_max,
+            sample.numerical_link_point_slow_path_count
+        );
+    }
+    if (sample.fallback_activated > 0.5) {
+        ++summary_.fallback_activation_count;
     }
 }
 
@@ -373,7 +497,20 @@ void ExperimentLog::writeCsv() const
             output << ',' << group << index + 1;
         }
     }
-    output << ",solver_time_us,solver_status\n";
+    output << ",solver_time_us,solver_status"
+           << ",control_step_time_us"
+           << ",evaluate_link_point_kinematics_time_us"
+           << ",hocbf_constraint_construction_time_us"
+           << ",analytical_closest_parameter_extraction_time_us"
+           << ",analytical_feature_classification_time_us"
+           << ",analytical_cached_endpoint_kinematics_access_time_us"
+           << ",analytical_interpolation_time_us"
+           << ",analytical_derivative_perturbation_checks_time_us"
+           << ",nominal_qp_solve_time_us"
+           << ",fallback_qp_solve_time_us"
+           << ",active_link_count,numerical_link_point_slow_path_count"
+           << ",numerical_link_point_fallback_count"
+           << ",fallback_activated\n";
 
     for (const ControlStepLogSample& sample : samples_) {
         output << sample.time;
@@ -385,6 +522,20 @@ void ExperimentLog::writeCsv() const
         writeVector(output, sample.commanded_joint_acceleration);
         output << ',' << sample.solver_time_us
                << ',' << sample.solver_status
+               << ',' << sample.control_step_time_us
+               << ',' << sample.evaluate_link_point_kinematics_time_us
+               << ',' << sample.hocbf_constraint_construction_time_us
+               << ',' << sample.analytical_closest_parameter_extraction_time_us
+               << ',' << sample.analytical_feature_classification_time_us
+               << ',' << sample.analytical_cached_endpoint_kinematics_access_time_us
+               << ',' << sample.analytical_interpolation_time_us
+               << ',' << sample.analytical_derivative_perturbation_checks_time_us
+               << ',' << sample.nominal_qp_solve_time_us
+               << ',' << sample.fallback_qp_solve_time_us
+               << ',' << sample.active_link_count
+               << ',' << sample.numerical_link_point_slow_path_count
+               << ',' << sample.numerical_link_point_fallback_count
+               << ',' << sample.fallback_activated
                << '\n';
     }
 }
@@ -428,6 +579,11 @@ void ExperimentLog::writeSummary() const
         ? summary_.solver_time_sum_us
             / static_cast<double>(summary_.solver_sample_count)
         : std::numeric_limits<double>::quiet_NaN();
+    const auto mean = [sample_count](const double sum) {
+        return sample_count > 0.0
+            ? sum / sample_count
+            : std::numeric_limits<double>::quiet_NaN();
+    };
 
     output << "sample_count=" << summary_.sample_count << '\n'
            << "position_rmse_norm_m=" << position_rmse_norm << '\n'
@@ -458,10 +614,108 @@ void ExperimentLog::writeSummary() const
            << matrixMetadataValue(summary_.actual_torque_violation_count) << '\n'
            << "solver_failure_count=" << summary_.solver_failure_count << '\n'
            << "solver_time_mean_us=" << solver_time_mean << '\n'
-           << "solver_time_max_us=" << summary_.solver_time_max_us << '\n';
+           << "solver_time_max_us=" << summary_.solver_time_max_us << '\n'
+           << "control_step_time_mean_us="
+           << mean(summary_.control_step_time_sum_us) << '\n'
+           << "control_step_time_max_us="
+           << summary_.control_step_time_max_us << '\n'
+           << "evaluate_link_point_kinematics_time_mean_us="
+           << mean(summary_.evaluate_link_point_kinematics_time_sum_us) << '\n'
+           << "evaluate_link_point_kinematics_time_max_us="
+           << summary_.evaluate_link_point_kinematics_time_max_us << '\n'
+           << "hocbf_constraint_construction_time_mean_us="
+           << mean(summary_.hocbf_constraint_construction_time_sum_us) << '\n'
+           << "hocbf_constraint_construction_time_max_us="
+           << summary_.hocbf_constraint_construction_time_max_us << '\n'
+           << "analytical_closest_parameter_extraction_time_mean_us="
+           << mean(summary_.analytical_closest_parameter_extraction_time_sum_us)
+           << '\n'
+           << "analytical_closest_parameter_extraction_time_max_us="
+           << summary_.analytical_closest_parameter_extraction_time_max_us
+           << '\n'
+           << "analytical_feature_classification_time_mean_us="
+           << mean(summary_.analytical_feature_classification_time_sum_us)
+           << '\n'
+           << "analytical_feature_classification_time_max_us="
+           << summary_.analytical_feature_classification_time_max_us << '\n'
+           << "analytical_cached_endpoint_kinematics_access_time_mean_us="
+           << mean(summary_.analytical_cached_endpoint_kinematics_access_time_sum_us)
+           << '\n'
+           << "analytical_cached_endpoint_kinematics_access_time_max_us="
+           << summary_.analytical_cached_endpoint_kinematics_access_time_max_us
+           << '\n'
+           << "analytical_interpolation_time_mean_us="
+           << mean(summary_.analytical_interpolation_time_sum_us) << '\n'
+           << "analytical_interpolation_time_max_us="
+           << summary_.analytical_interpolation_time_max_us << '\n'
+           << "analytical_derivative_perturbation_checks_time_mean_us="
+           << mean(summary_.analytical_derivative_perturbation_checks_time_sum_us)
+           << '\n'
+           << "analytical_derivative_perturbation_checks_time_max_us="
+           << summary_.analytical_derivative_perturbation_checks_time_max_us
+           << '\n'
+           << "numerical_link_point_slow_path_count_mean="
+           << mean(summary_.numerical_link_point_slow_path_count_sum) << '\n'
+           << "numerical_link_point_slow_path_count_max="
+           << summary_.numerical_link_point_slow_path_count_max << '\n'
+           << "nominal_qp_solve_time_mean_us="
+           << mean(summary_.nominal_qp_solve_time_sum_us) << '\n'
+           << "nominal_qp_solve_time_max_us="
+           << summary_.nominal_qp_solve_time_max_us << '\n'
+           << "fallback_qp_solve_time_mean_us="
+           << mean(summary_.fallback_qp_solve_time_sum_us) << '\n'
+           << "fallback_qp_solve_time_max_us="
+           << summary_.fallback_qp_solve_time_max_us << '\n'
+           << "active_link_count_mean="
+           << mean(summary_.active_link_count_sum) << '\n'
+           << "active_link_count_max="
+           << summary_.active_link_count_max << '\n'
+           << "numerical_link_point_fallback_count_mean="
+           << mean(summary_.numerical_link_point_fallback_count_sum) << '\n'
+           << "numerical_link_point_fallback_count_max="
+           << summary_.numerical_link_point_fallback_count_max << '\n'
+           << "fallback_activation_count="
+           << summary_.fallback_activation_count << '\n';
 
     std::cout << "Experiment summary: " << summary_path << '\n'
               << "  samples = " << summary_.sample_count << '\n'
+              << "  control_step_mean = "
+              << mean(summary_.control_step_time_sum_us) << " us\n"
+              << "  evaluate_link_point_kinematics_mean = "
+              << mean(summary_.evaluate_link_point_kinematics_time_sum_us)
+              << " us\n"
+              << "  hocbf_constraint_construction_mean = "
+              << mean(summary_.hocbf_constraint_construction_time_sum_us)
+              << " us\n"
+              << "  analytical_parameter_extraction_mean = "
+              << mean(summary_.analytical_closest_parameter_extraction_time_sum_us)
+              << " us\n"
+              << "  analytical_feature_classification_mean = "
+              << mean(summary_.analytical_feature_classification_time_sum_us)
+              << " us\n"
+              << "  analytical_cached_endpoint_access_mean = "
+              << mean(summary_.analytical_cached_endpoint_kinematics_access_time_sum_us)
+              << " us\n"
+              << "  analytical_interpolation_mean = "
+              << mean(summary_.analytical_interpolation_time_sum_us)
+              << " us\n"
+              << "  analytical_derivative_checks_mean = "
+              << mean(summary_.analytical_derivative_perturbation_checks_time_sum_us)
+              << " us\n"
+              << "  numerical_link_point_slow_paths_mean = "
+              << mean(summary_.numerical_link_point_slow_path_count_sum)
+              << '\n'
+              << "  nominal_qp_solve_mean = "
+              << mean(summary_.nominal_qp_solve_time_sum_us) << " us\n"
+              << "  fallback_qp_solve_mean = "
+              << mean(summary_.fallback_qp_solve_time_sum_us) << " us\n"
+              << "  active_links_mean = "
+              << mean(summary_.active_link_count_sum) << '\n'
+              << "  numerical_link_point_fallbacks_mean = "
+              << mean(summary_.numerical_link_point_fallback_count_sum)
+              << '\n'
+              << "  fallback_activations = "
+              << summary_.fallback_activation_count << '\n'
               << "  position_rmse_norm = "
               << position_rmse_norm * 1000.0 << " mm\n"
               << "  position_rmse_xyz = "

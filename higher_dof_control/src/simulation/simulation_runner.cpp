@@ -48,6 +48,10 @@ void SimulationRunner::resetExperiment(
 )
 {
     mj_resetData(model_, data_);
+    // Populate world-space geom/body/site transforms before onStart reads
+    // scenario metadata. A second forward pass below applies any initial
+    // state changes made by the experiment.
+    mj_forward(model_, data_);
     if (viewer_ != nullptr) {
         viewer_->clearPerturbation();
     }

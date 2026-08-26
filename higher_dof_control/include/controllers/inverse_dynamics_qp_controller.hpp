@@ -1,4 +1,6 @@
 #pragma once
+#include <cstddef>
+#include <limits>
 #include <optional>
 
 #include <Eigen/Dense>
@@ -20,10 +22,28 @@ struct JointAccelerationLinearConstraints {
     Eigen::VectorXd upper_bounds;
 };
 
+enum class InverseDynamicsQpStatus {
+    NominalSuccess,
+    SafetyFallbackSuccess,
+    CompleteFailure
+};
+
 struct InverseDynamicsQpResult {
     Eigen::VectorXd torque;
     Eigen::VectorXd joint_acceleration;
     double solve_time_us = 0.0;
+    double nominal_solve_time_us = 0.0;
+    double fallback_solve_time_us = 0.0;
+    double max_constraint_violation =
+        std::numeric_limits<double>::infinity();
+    double nominal_max_constraint_violation =
+        std::numeric_limits<double>::infinity();
+    double fallback_max_constraint_violation =
+        std::numeric_limits<double>::infinity();
+    std::size_t fallback_activation_count = 0;
+    InverseDynamicsQpStatus status =
+        InverseDynamicsQpStatus::CompleteFailure;
+    bool fallback_activated = false;
     bool solver_succeeded = false;
 };
 
@@ -71,6 +91,7 @@ private:
     double centering_gain_;
     double nullspace_damping_;
     Eigen::Index additional_constraint_capacity_;
+    std::size_t fallback_activation_count_ = 0;
     math::qp::OsqpSolver qp_solver_;
 };
 

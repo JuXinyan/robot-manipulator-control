@@ -19,24 +19,21 @@ controllers::JointAccelerationLinearConstraint buildHocbfConstraint(
         );
     }
     if (
-        !input.collision_point_position.allFinite() ||
         !input.collision_point_jacobian.allFinite() ||
         !input.jacobian_dot_times_velocity.allFinite() ||
         !input.joint_velocity.allFinite() ||
-        !input.obstacle_position.allFinite()
+        !input.normal.allFinite() ||
+        !std::isfinite(input.clearance)
     ) {
         throw std::invalid_argument(
             "HOCBF inputs must contain only finite values."
         );
     }
     if (
-        !std::isfinite(input.robot_radius) ||
-        input.robot_radius < 0.0 ||
-        !std::isfinite(input.obstacle_radius) ||
-        input.obstacle_radius <= 0.0
+        std::abs(input.normal.norm() - 1.0) > 1e-9
     ) {
         throw std::invalid_argument(
-            "Collision radii must be finite with non-negative robot radius and positive obstacle radius."
+            "The HOCBF collision normal must have unit length."
         );
     }
     if (
@@ -52,29 +49,20 @@ controllers::JointAccelerationLinearConstraint buildHocbfConstraint(
         );
     }
 
-    const Eigen::Vector3d relative_position =
-        input.collision_point_position - input.obstacle_position;
     const Eigen::Vector3d collision_point_velocity =
         input.collision_point_jacobian * input.joint_velocity;
-    const double minimum_distance =
-        input.robot_radius
-        + input.obstacle_radius
-        + parameters.safety_distance;
-
-    const double h = relative_position.squaredNorm()
-        - minimum_distance * minimum_distance;
-    const double h_dot = 2.0 * relative_position.dot(
+    const double h = input.clearance - parameters.safety_distance;
+    const double h_dot = input.normal.dot(
         collision_point_velocity
     );
 
     controllers::JointAccelerationLinearConstraint constraint;
-    constraint.coefficients = -2.0 * relative_position.transpose()
+    constraint.coefficients = -input.normal.transpose()
         * input.collision_point_jacobian;
+    // The omitted signed-distance curvature term is non-negative outside a
+    // static convex obstacle, so this local form is conservative.
     constraint.upper_bound =
-        2.0 * collision_point_velocity.squaredNorm()
-        + 2.0 * relative_position.dot(
-            input.jacobian_dot_times_velocity
-        )
+        input.normal.dot(input.jacobian_dot_times_velocity)
         + (parameters.k1 + parameters.k2) * h_dot
         + parameters.k1 * parameters.k2 * h;
 

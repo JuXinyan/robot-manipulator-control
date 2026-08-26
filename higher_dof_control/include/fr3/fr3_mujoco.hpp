@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "fr3/fr3_types.hpp"
+#include "math/collision_geometry.hpp"
 #include "math/se3.hpp"
 #include "robot/joint_limits.hpp"
 
@@ -18,19 +19,41 @@ public:
     Fr3Mujoco(const mjModel* model, mjData* data);
 
     // Data Structures
-    struct KinematicsResult {
-        Eigen::Matrix4d T_ee;
-        CartesianJacobian cartesian_jacobian;
-        std::optional<CartesianJacobian> cartesian_jacobian_dot;
-    };
     struct LinkCapsuleEndpoints {
         Eigen::Vector3d first;
         Eigen::Vector3d second;
     };
+    using FixedPositionJacobian = Eigen::Matrix<double, 3, kDof>;
+    struct LinkKinematics {
+        LinkCapsuleEndpoints endpoints;
+        FixedPositionJacobian first_position_jacobian =
+            FixedPositionJacobian::Zero();
+        FixedPositionJacobian second_position_jacobian =
+            FixedPositionJacobian::Zero();
+        Eigen::Vector3d first_jacobian_dot_times_velocity =
+            Eigen::Vector3d::Zero();
+        Eigen::Vector3d second_jacobian_dot_times_velocity =
+            Eigen::Vector3d::Zero();
+    };
+    struct KinematicsResult {
+        Eigen::Matrix4d T_ee;
+        CartesianJacobian cartesian_jacobian;
+        std::optional<CartesianJacobian> cartesian_jacobian_dot;
+        std::array<LinkKinematics, kDof> link_kinematics;
+    };
     struct LinkPointKinematics {
+        struct Timing {
+            double closest_parameter_extraction_time_us = 0.0;
+            double feature_classification_time_us = 0.0;
+            double cached_endpoint_kinematics_access_time_us = 0.0;
+            double analytical_interpolation_time_us = 0.0;
+            double derivative_perturbation_checks_time_us = 0.0;
+        };
         Eigen::Vector3d position;
         PositionJacobian position_jacobian;
         Eigen::Vector3d jacobian_dot_times_velocity;
+        bool uses_generalized_derivative = false;
+        Timing timing;
     };
 
     // Gets
@@ -44,9 +67,11 @@ public:
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
     Eigen::Matrix3d eeOrientation() const;
-    Eigen::Vector3d obstaclePosition() const;
-    double obstacleRadius() const;
+    math::collision::ObstacleGeometry obstacleGeometry() const;
     std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints() const;
+    std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints(
+        const JointVector& joint_pos
+    ) const;
     Eigen::MatrixXd massMatrix() const;
     double timeStep() const;
 
@@ -66,6 +91,29 @@ public:
         const JointVector& joint_pos,
         const JointVector& joint_vel
     ) const;
+    LinkPointKinematics evaluateLinkPointKinematics(
+        std::size_t link_index,
+        double link_radius,
+        const math::collision::ObstacleGeometry& obstacle_geometry,
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
+    LinkPointKinematics evaluateLinkPointKinematics(
+        std::size_t link_index,
+        double closest_parameter,
+        const Eigen::Vector3d& closest_point,
+        const KinematicsResult& kinematics,
+        const JointVector& joint_vel
+    ) const;
+    LinkPointKinematics evaluateLinkPointKinematics(
+        std::size_t link_index,
+        double link_radius,
+        const math::collision::ObstacleGeometry& obstacle_geometry,
+        const math::collision::ClosestPoints& closest_points,
+        const KinematicsResult& kinematics,
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
 
 private:
     using ScrewAxes = std::array<math::se3::ScrewAxis, kDof>;
@@ -79,7 +127,6 @@ private:
     std::array<int, kDof> actuator_ids_;
     std::array<int, kDof> link_body_ids_;
     int ee_site_id_;
-    int obstacle_body_id_;
     int obstacle_geom_id_;
     std::array<int, kDof> qpos_adr_;
     std::array<int, kDof> dof_adr_;
@@ -93,6 +140,7 @@ private:
         Eigen::Matrix4d T_ee;
         SpatialJacobian spatial_jacobian;
         std::optional<SpatialJacobian> spatial_jacobian_dot;
+        std::array<Eigen::Vector3d, kDof> body_positions;
     };
 
     ZeroConfiguration zero_config_;
@@ -105,6 +153,14 @@ private:
     PoEKinematicsResult computePoEKinematics(
         const JointVector& joint_pos,
         const JointVector& joint_vel
+    ) const;
+    std::array<LinkKinematics, kDof> buildLinkKinematics(
+        const PoEKinematicsResult& poe_result,
+        const JointVector& joint_vel
+    ) const;
+    LinkCapsuleEndpoints computeLinkCapsuleEndpoints(
+        std::size_t link_index,
+        const JointVector& joint_pos
     ) const;
 
 };

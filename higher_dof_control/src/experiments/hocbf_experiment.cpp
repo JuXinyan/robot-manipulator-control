@@ -1,9 +1,11 @@
 #include "experiments/hocbf_experiment.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -208,11 +210,29 @@ void HocbfExperiment::onStart()
         link_capsule_radii(static_cast<Eigen::Index>(index)) =
             config_.link_capsule_radii[index];
     }
+    const math::collision::ObstacleGeometry obstacle_geometry =
+        robot_.obstacleGeometry();
     metadata.insert(metadata.end(), {
         {"controller_type", "inverse_dynamics_qp_hocbf"},
-        {"collision_geometry", "fr3_link_capsules_and_sphere_obstacle"},
+        {
+            "profiling_scope",
+            "onControlStep through setTorque, excluding log serialization"
+        },
+        {"profiling_clock", "steady_clock"},
+        {"collision_geometry", "fr3_link_capsules_and_mujoco_obstacle"},
         {"link_capsule_radii_m", metadataValue(link_capsule_radii)},
-        {"obstacle_radius_m", metadataValue(robot_.obstacleRadius())},
+        {
+            "obstacle_type",
+            std::string(math::collision::geometryTypeName(
+                obstacle_geometry.type
+            ))
+        },
+        {"obstacle_position_m", metadataValue(obstacle_geometry.position)},
+        {
+            "obstacle_orientation",
+            metadataValue(obstacle_geometry.orientation)
+        },
+        {"obstacle_size_m", metadataValue(obstacle_geometry.size)},
         {"broad_phase_threshold_m", metadataValue(config_.broad_phase_threshold)},
         {"activation_threshold_m", metadataValue(config_.activation_threshold)},
         {"hocbf_safety_distance_m", metadataValue(config_.hocbf.safety_distance)},
@@ -233,6 +253,17 @@ void HocbfExperiment::onStart()
 
 void HocbfExperiment::onControlStep(double simulation_time)
 {
+    const auto control_step_start = std::chrono::steady_clock::now();
+    double evaluate_link_point_kinematics_time_us = 0.0;
+    double hocbf_constraint_construction_time_us = 0.0;
+    double analytical_parameter_extraction_time_us = 0.0;
+    double analytical_feature_classification_time_us = 0.0;
+    double analytical_cached_endpoint_access_time_us = 0.0;
+    double analytical_interpolation_time_us = 0.0;
+    double analytical_derivative_checks_time_us = 0.0;
+    std::size_t active_link_count = 0;
+    std::size_t numerical_link_point_slow_path_count = 0;
+    std::size_t numerical_link_point_fallback_count = 0;
     const robot::JointState joint_state{robot_.q(), robot_.dq()};
 
     auto reference = sampleTrajectory(trajectory_, simulation_time);
@@ -254,14 +285,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         joint_state.velocity
     );
 
-    const auto link_endpoints = robot_.linkCapsuleEndpoints();
-    const Eigen::Vector3d obstacle_position = robot_.obstaclePosition();
-    // A sphere is represented as a capsule with coincident endpoints.
-    const math::collision::Capsule obstacle_capsule{
-        obstacle_position,
-        obstacle_position,
-        robot_.obstacleRadius()
-    };
+    const math::collision::ObstacleGeometry obstacle_geometry =
+        robot_.obstacleGeometry();
 
     std::vector<controllers::JointAccelerationLinearConstraint>
         active_constraints;
@@ -270,45 +295,69 @@ void HocbfExperiment::onControlStep(double simulation_time)
     for (std::size_t link_index = 0;
          link_index < fr3::Fr3Mujoco::kDof;
          ++link_index) {
+        const auto& link_kinematics =
+            kinematics.link_kinematics[link_index];
         const math::collision::Capsule link_capsule{
-            link_endpoints[link_index].first,
-            link_endpoints[link_index].second,
+            link_kinematics.endpoints.first,
+            link_kinematics.endpoints.second,
             config_.link_capsule_radii[link_index]
         };
+        math::collision::validateCapsule(link_capsule);
         if (!math::collision::passesBoundingSphereBroadPhase(
                 link_capsule,
-                obstacle_capsule,
+                obstacle_geometry,
                 config_.broad_phase_threshold)) {
             continue;
         }
 
-        const math::collision::CapsuleClosestPoints closest_points =
+        const math::collision::ClosestPoints closest_points =
             math::collision::closestPoints(
                 link_capsule,
-                obstacle_capsule
+                obstacle_geometry
             );
-        if (closest_points.clearance >= config_.activation_threshold) {
+        if (
+            closest_points.clearance
+            >= config_.activation_threshold
+        ) {
             continue;
         }
 
+        const auto point_kinematics_start =
+            std::chrono::steady_clock::now();
         const fr3::Fr3Mujoco::LinkPointKinematics point_kinematics =
             robot_.evaluateLinkPointKinematics(
                 link_index,
-                closest_points.first_point,
+                link_capsule.radius,
+                obstacle_geometry,
+                closest_points,
+                kinematics,
                 joint_state.position,
                 joint_state.velocity
             );
+        evaluate_link_point_kinematics_time_us +=
+            std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now() - point_kinematics_start
+            ).count();
+        analytical_parameter_extraction_time_us +=
+            point_kinematics.timing.closest_parameter_extraction_time_us;
+        analytical_feature_classification_time_us +=
+            point_kinematics.timing.feature_classification_time_us;
+        analytical_cached_endpoint_access_time_us +=
+            point_kinematics.timing.cached_endpoint_kinematics_access_time_us;
+        analytical_interpolation_time_us +=
+            point_kinematics.timing.analytical_interpolation_time_us;
+        analytical_derivative_checks_time_us +=
+            point_kinematics.timing.derivative_perturbation_checks_time_us;
 
+        const auto hocbf_constraint_start = std::chrono::steady_clock::now();
         constraints::HocbfInput hocbf_input;
-        hocbf_input.collision_point_position = point_kinematics.position;
         hocbf_input.collision_point_jacobian =
             point_kinematics.position_jacobian;
         hocbf_input.jacobian_dot_times_velocity =
             point_kinematics.jacobian_dot_times_velocity;
         hocbf_input.joint_velocity = joint_state.velocity;
-        hocbf_input.obstacle_position = closest_points.second_point;
-        hocbf_input.robot_radius = link_capsule.radius;
-        hocbf_input.obstacle_radius = obstacle_capsule.radius;
+        hocbf_input.normal = closest_points.normal;
+        hocbf_input.clearance = closest_points.clearance;
 
         active_constraints.push_back(
             constraints::buildHocbfConstraint(
@@ -316,6 +365,20 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 config_.hocbf
             )
         );
+        hocbf_constraint_construction_time_us +=
+            std::chrono::duration<double, std::micro>(
+                std::chrono::steady_clock::now() - hocbf_constraint_start
+            ).count();
+        ++active_link_count;
+        if (
+            point_kinematics.timing.derivative_perturbation_checks_time_us
+            > 0.0
+        ) {
+            ++numerical_link_point_slow_path_count;
+        }
+        if (point_kinematics.uses_generalized_derivative) {
+            ++numerical_link_point_fallback_count;
+        }
     }
 
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
@@ -350,6 +413,37 @@ void HocbfExperiment::onControlStep(double simulation_time)
 
     robot_.setTorque(latest_control_result_.torque);
 
+    latest_profiling_.control_step_time_us =
+        std::chrono::duration<double, std::micro>(
+            std::chrono::steady_clock::now() - control_step_start
+        ).count();
+    latest_profiling_.evaluate_link_point_kinematics_time_us =
+        evaluate_link_point_kinematics_time_us;
+    latest_profiling_.hocbf_constraint_construction_time_us =
+        hocbf_constraint_construction_time_us;
+    latest_profiling_.analytical_closest_parameter_extraction_time_us =
+        analytical_parameter_extraction_time_us;
+    latest_profiling_.analytical_feature_classification_time_us =
+        analytical_feature_classification_time_us;
+    latest_profiling_.analytical_cached_endpoint_kinematics_access_time_us =
+        analytical_cached_endpoint_access_time_us;
+    latest_profiling_.analytical_interpolation_time_us =
+        analytical_interpolation_time_us;
+    latest_profiling_.analytical_derivative_perturbation_checks_time_us =
+        analytical_derivative_checks_time_us;
+    latest_profiling_.nominal_qp_solve_time_us =
+        latest_control_result_.nominal_solve_time_us;
+    latest_profiling_.fallback_qp_solve_time_us =
+        latest_control_result_.fallback_solve_time_us;
+    latest_profiling_.active_link_count =
+        static_cast<double>(active_link_count);
+    latest_profiling_.numerical_link_point_slow_path_count =
+        static_cast<double>(numerical_link_point_slow_path_count);
+    latest_profiling_.numerical_link_point_fallback_count =
+        static_cast<double>(numerical_link_point_fallback_count);
+    latest_profiling_.fallback_activated =
+        latest_control_result_.fallback_activated ? 1.0 : 0.0;
+
     const tasks::CartesianError error =
         tasks::computeCartesianError(reference, cartesian_state);
     log_.beginControlStep(
@@ -360,7 +454,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         latest_control_result_.solve_time_us,
         latest_control_result_.solver_succeeded ? 1.0 : 0.0,
         error.position,
-        error.orientation
+        error.orientation,
+        latest_profiling_
     );
 }
 
@@ -386,6 +481,11 @@ void HocbfExperiment::drawOverlay(mjvScene* scene)
     if (overlay_.has_value()) {
         overlay_->draw(scene);
     }
+}
+
+const ControlStepProfiling& HocbfExperiment::latestProfiling() const
+{
+    return latest_profiling_;
 }
 
 }  // namespace experiments
