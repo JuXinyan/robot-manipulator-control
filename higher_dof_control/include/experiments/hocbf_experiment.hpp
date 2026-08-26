@@ -41,11 +41,6 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.2, -0.12, +0.02);
     Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(90.0, 0.0, -50.0);
 
-    // Eigen::Vector3d position_kp = Eigen::Vector3d(4000.0, 4000.0, 4000.0);
-    // Eigen::Vector3d position_kd = Eigen::Vector3d(100.0, 100.0, 100.0);
-    // Eigen::Vector3d orientation_kp = Eigen::Vector3d(800.0, 800.0, 800.0);
-    // Eigen::Vector3d orientation_kd = Eigen::Vector3d(40.0, 40.0, 40.0);
-
     double broad_phase_threshold = 0.4;
     double activation_threshold = 0.2;
 

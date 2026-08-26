@@ -88,3 +88,5 @@ logs/
 **/MUJOCO_LOG.TXT
 
 /higher_dof_control/simulate/
+
+local/

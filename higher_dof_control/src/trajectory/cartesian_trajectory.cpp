@@ -127,6 +127,12 @@ CartesianReference LinearOscillationTrajectory::sample(double t) const{
 
     const Eigen::Vector3d velocity = trapezoidalVelocity(tau, t_a);
     const Eigen::Vector3d v_max = displacement_ / (half_period - t_a);
+    Eigen::Vector3d acceleration = Eigen::Vector3d::Zero();
+    if (tau < t_a) {
+        acceleration = v_max / t_a;
+    } else if (tau > half_period - t_a) {
+        acceleration = -v_max / t_a;
+    }
 
     const double t_decel = half_period - t_a;
     const double after_acceleration = std::max(0.0, tau - t_a);
@@ -143,9 +149,11 @@ CartesianReference LinearOscillationTrajectory::sample(double t) const{
     if (is_forward) {
         ref.position = start_position_ + traveled_displacement;
         ref.linear_velocity = velocity;
+        ref.linear_acceleration = acceleration;
     } else {
         ref.position = end_position_ - traveled_displacement;
         ref.linear_velocity = -velocity;
+        ref.linear_acceleration = -acceleration;
     }
 
     return ref;

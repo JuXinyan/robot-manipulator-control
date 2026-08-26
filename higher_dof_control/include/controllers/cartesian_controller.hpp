@@ -6,6 +6,15 @@
 
 namespace controllers{
 
+struct CartesianImpedanceParameters {
+    Eigen::Vector3d position_kp = Eigen::Vector3d::Constant(2700.0);
+    Eigen::Vector3d position_kd = Eigen::Vector3d::Constant(300.0);
+    Eigen::Vector3d orientation_kp = Eigen::Vector3d::Constant(2200.0);
+    Eigen::Vector3d orientation_kd = Eigen::Vector3d::Constant(60.0);
+    double position_task_weight = 1.0;
+    double orientation_task_weight = 1.0;
+};
+
 class CartesianController{
 public:
     CartesianController(

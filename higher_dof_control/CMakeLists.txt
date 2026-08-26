@@ -186,3 +186,24 @@ target_compile_definitions(fr3_hocbf_demo
     PRIVATE
     PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+
+# ============== Executable Program 5 ==============
+add_executable(fr3_cartesian_pd_tuning
+    app/cartesian_pd_tuning.cpp
+    src/experiments/cartesian_pd_tuning_experiment.cpp
+)
+
+target_link_libraries(fr3_cartesian_pd_tuning
+    PRIVATE
+    robot_control_core
+    mujoco_adapter_fr3
+    simulation_runner
+    experiment_support
+    mujoco::mujoco
+)
+
+target_compile_definitions(fr3_cartesian_pd_tuning
+    PRIVATE
+    PROJECT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+)

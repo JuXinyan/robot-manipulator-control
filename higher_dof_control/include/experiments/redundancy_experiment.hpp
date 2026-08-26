@@ -20,18 +20,12 @@ enum class RedundancyMode{
     DampedLeastSquares
 };
 
-struct RedundancyExperimentConfig : ExperimentConfig {
+struct RedundancyExperimentConfig
+    : ExperimentConfig,
+      controllers::CartesianImpedanceParameters {
     RedundancyExperimentConfig()
     {
     }
-    Eigen::Vector3d position_kp = Eigen::Vector3d(4500.0, 4500.0, 4500.0);
-    Eigen::Vector3d position_kd = Eigen::Vector3d(500.0, 500.0, 500.0);
-    Eigen::Vector3d orientation_kp = Eigen::Vector3d(1000.0, 1000.0, 1000.0);
-    Eigen::Vector3d orientation_kd = Eigen::Vector3d(50.0, 50.0, 50.0);
-
-    double position_task_weight = 1.0;
-    double orientation_task_weight = 1.0;
-
     RedundancyMode redundancy_mode = RedundancyMode::Disabled;
 
     double centering_gain = 2.0;

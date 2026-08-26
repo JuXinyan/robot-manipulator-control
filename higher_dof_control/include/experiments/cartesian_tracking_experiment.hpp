@@ -13,12 +13,9 @@
 
 namespace experiments {
 
-struct CartesianTrackingConfig : ExperimentConfig {
-    Eigen::Vector3d position_kp = Eigen::Vector3d(4000.0, 4000.0, 4000.0);
-    Eigen::Vector3d position_kd = Eigen::Vector3d(500.0, 500.0, 500.0);
-    Eigen::Vector3d orientation_kp = Eigen::Vector3d(1000.0, 1000.0, 1000.0);
-    Eigen::Vector3d orientation_kd = Eigen::Vector3d(50.0, 50.0, 50.0);
-
+struct CartesianTrackingConfig
+    : ExperimentConfig,
+      controllers::CartesianImpedanceParameters {
     std::filesystem::path position_log_path;
     std::filesystem::path orientation_log_path;
 };
