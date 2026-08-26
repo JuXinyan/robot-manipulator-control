@@ -30,6 +30,20 @@ trajectory::LinearOscillationTrajectory makeHomeStartedLine(
     );
 }
 
+trajectory::HoldPoseTrajectory makeHomePoseHold(
+    const fr3::Fr3Mujoco& robot,
+    const HocbfExperimentConfig& config
+)
+{
+    const auto home_kinematics = robot.evaluateKinematics(
+        config.home_configuration
+    );
+    return trajectory::HoldPoseTrajectory(
+        home_kinematics.T_ee.block<3, 1>(0, 3),
+        home_kinematics.T_ee.block<3, 3>(0, 0)
+    );
+}
+
 HocbfTrajectory makeHocbfTrajectory(
     fr3::Fr3Mujoco& robot,
     const HocbfExperimentConfig& config
@@ -47,17 +61,25 @@ HocbfTrajectory makeHocbfTrajectory(
             );
         case HocbfTrajectoryType::Linear:
             return makeHomeStartedLine(robot, config);
+        case HocbfTrajectoryType::Hold:
+            return makeHomePoseHold(robot, config);
     }
     throw std::invalid_argument("Unknown HOCBF trajectory type.");
 }
 
-TrajectoryOverlay makeTrajectoryOverlay(
+std::optional<TrajectoryOverlay> makeTrajectoryOverlay(
     const HocbfTrajectory& trajectory
 )
 {
-    return std::visit([](const auto& selected_trajectory) {
-        return TrajectoryOverlay(selected_trajectory);
-    }, trajectory);
+    if (const auto* ellipse =
+            std::get_if<trajectory::EllipseTrajectory>(&trajectory)) {
+        return TrajectoryOverlay(*ellipse);
+    }
+    if (const auto* line =
+            std::get_if<trajectory::LinearOscillationTrajectory>(&trajectory)) {
+        return TrajectoryOverlay(*line);
+    }
+    return std::nullopt;
 }
 
 trajectory::CartesianReference sampleTrajectory(
@@ -161,7 +183,7 @@ void HocbfExperiment::onStart()
         "Inverse-dynamics QP + HOCBF",
         robot_.timeStep()
     );
-    if (config_.trajectory_type == HocbfTrajectoryType::Linear) {
+    if (config_.trajectory_type != HocbfTrajectoryType::Ellipse) {
         std::erase_if(metadata, [](const auto& entry) {
             return entry.first == "trajectory_type" ||
                    entry.first == "trajectory_angular_frequency_rad_s" ||
@@ -169,11 +191,15 @@ void HocbfExperiment::onStart()
                    entry.first == "ellipse_shift_distances_m" ||
                    entry.first == "ellipse_rotation_degrees";
         });
+    }
+    if (config_.trajectory_type == HocbfTrajectoryType::Linear) {
         metadata.insert(metadata.end(), {
             {"trajectory_type", "home_started_linear_oscillation"},
             {"linear_cycle_period_s", metadataValue(config_.linear_cycle_period)},
             {"linear_displacement_m", metadataValue(config_.linear_displacement)}
         });
+    } else if (config_.trajectory_type == HocbfTrajectoryType::Hold) {
+        metadata.push_back({"trajectory_type", "hold_current_pose"});
     }
     Eigen::VectorXd link_capsule_radii(fr3::Fr3Mujoco::kDof);
     for (std::size_t index = 0;
@@ -359,7 +385,9 @@ void HocbfExperiment::onFinish()
 
 void HocbfExperiment::drawOverlay(mjvScene* scene)
 {
-    overlay_.draw(scene);
+    if (overlay_.has_value()) {
+        overlay_->draw(scene);
+    }
 }
 
 }  // namespace experiments

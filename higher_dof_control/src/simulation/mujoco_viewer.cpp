@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cmath>
 #include <stdexcept>
 
 #include <mujoco/mujoco.h>
@@ -55,6 +56,7 @@ MujocoViewer::MujocoViewer(
     // Collision geoms are still active in physics, but the visual meshes in
     // group 2 already provide the same visible robot surface.
     option_.geomgroup[3] = 0;
+    mjv_defaultPerturb(&perturb_);
     mjv_defaultScene(&scene_);
     mjr_defaultContext(&context_);
 
@@ -106,7 +108,16 @@ void MujocoViewer::beginFrame(mjData* data){
             "MuJoCo data must not be null."
         );
     }
-    mjv_updateScene(model_, data, &option_, nullptr, &camera_, mjCAT_ALL, &scene_);
+    data_ = data;
+    mjv_updateScene(
+        model_,
+        data_,
+        &option_,
+        &perturb_,
+        &camera_,
+        mjCAT_ALL,
+        &scene_
+    );
 }
 
 mjvScene* MujocoViewer::scene(){
@@ -125,6 +136,24 @@ void MujocoViewer::endFrame(){
     }
     // process pending GUI events, call GLFW callbacks
     glfwPollEvents();
+}
+
+void MujocoViewer::applyPerturbation(mjData* data)
+{
+    if (data == nullptr) {
+        throw std::invalid_argument(
+            "MuJoCo data must not be null."
+        );
+    }
+
+    mju_zero(data->xfrc_applied, 6 * model_->nbody);
+    mjv_applyPerturbPose(model_, data, &perturb_, 0);
+    mjv_applyPerturbForce(model_, data, &perturb_);
+}
+
+void MujocoViewer::clearPerturbation()
+{
+    mjv_defaultPerturb(&perturb_);
 }
 
 // ================================== keyboard callback ==================================
@@ -157,9 +186,13 @@ void MujocoViewer::mouseButtonCallback(GLFWwindow* window, int button, int act, 
     if (viewer == nullptr) {
         return;
     }
-    viewer->handleMouseButton(button, act);
+    viewer->handleMouseButton(button, act, mods);
 }
-void MujocoViewer::handleMouseButton(int button, int action){
+void MujocoViewer::handleMouseButton(
+    int button,
+    int action,
+    int mods
+){
     // update button state
     button_left_ = (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_LEFT)==GLFW_PRESS);
     button_middle_ = (glfwGetMouseButton(window_, GLFW_MOUSE_BUTTON_MIDDLE)==GLFW_PRESS);
@@ -167,6 +200,121 @@ void MujocoViewer::handleMouseButton(int button, int action){
 
     // update mouse position
     glfwGetCursorPos(window_, &lastx_, &lasty_);
+
+    if (action == GLFW_RELEASE) {
+        if (
+            button == GLFW_MOUSE_BUTTON_LEFT ||
+            button == GLFW_MOUSE_BUTTON_RIGHT
+        ) {
+            perturb_.active = 0;
+        }
+        return;
+    }
+    if (action != GLFW_PRESS) {
+        return;
+    }
+
+    if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        constexpr double double_click_interval = 0.25;
+        constexpr double double_click_distance = 5.0;
+
+        const double click_time = glfwGetTime();
+        const double click_dx = lastx_ - last_left_click_x_;
+        const double click_dy = lasty_ - last_left_click_y_;
+        const bool is_double_click =
+            last_left_click_time_ >= 0.0 &&
+            click_time - last_left_click_time_ <= double_click_interval &&
+            std::hypot(click_dx, click_dy) <= double_click_distance;
+
+        last_left_click_time_ = click_time;
+        last_left_click_x_ = lastx_;
+        last_left_click_y_ = lasty_;
+
+        if (is_double_click) {
+            perturb_.active = 0;
+            selectBody(lastx_, lasty_);
+            last_left_click_time_ = -1.0;
+            return;
+        }
+    }
+
+    if (
+        (mods & GLFW_MOD_CONTROL) == 0 ||
+        perturb_.select <= 0 ||
+        data_ == nullptr
+    ) {
+        return;
+    }
+
+    int perturbation_mode = 0;
+    if (button == GLFW_MOUSE_BUTTON_RIGHT) {
+        perturbation_mode = mjPERT_TRANSLATE;
+    } else if (button == GLFW_MOUSE_BUTTON_LEFT) {
+        perturbation_mode = mjPERT_ROTATE;
+    }
+
+    if (perturbation_mode != 0) {
+        mjv_initPerturb(model_, data_, &scene_, &perturb_);
+        perturb_.active = perturbation_mode;
+    }
+}
+
+void MujocoViewer::selectBody(
+    const double xpos,
+    const double ypos
+)
+{
+    if (data_ == nullptr) {
+        return;
+    }
+
+    int width = 0;
+    int height = 0;
+    glfwGetWindowSize(window_, &width, &height);
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+
+    mjtNum selected_point[3] = {};
+    int selected_geom = -1;
+    int selected_flex = -1;
+    int selected_skin = -1;
+    const int selected_body = mjv_select(
+        model_,
+        data_,
+        &option_,
+        static_cast<mjtNum>(width) / static_cast<mjtNum>(height),
+        static_cast<mjtNum>(xpos) / static_cast<mjtNum>(width),
+        1.0 - static_cast<mjtNum>(ypos) / static_cast<mjtNum>(height),
+        &scene_,
+        selected_point,
+        &selected_geom,
+        &selected_flex,
+        &selected_skin
+    );
+
+    if (selected_body <= 0) {
+        clearPerturbation();
+        return;
+    }
+
+    perturb_.select = selected_body;
+    perturb_.flexselect = selected_flex;
+    perturb_.skinselect = selected_skin;
+
+    mjtNum point_offset[3];
+    mju_sub3(
+        point_offset,
+        selected_point,
+        data_->xpos + 3 * selected_body
+    );
+    mju_mulMatTVec(
+        perturb_.localpos,
+        data_->xmat + 9 * selected_body,
+        point_offset,
+        3,
+        3
+    );
 }
 
 // ================================== mouse move callback ==================================
@@ -209,11 +357,22 @@ void MujocoViewer::handleMouseMove(double xpos, double ypos){
         action = mjMOUSE_ZOOM;
     }
 
-    // move camera
     if (height == 0){
         return;
     }
-    mjv_moveCamera(model_, action, dx/height, dy/height, &camera_);
+    if (perturb_.active != 0 && data_ != nullptr) {
+        mjv_movePerturb(
+            model_,
+            data_,
+            action,
+            dx / height,
+            -dy / height,
+            &scene_,
+            &perturb_
+        );
+    } else {
+        mjv_moveCamera(model_, action, dx/height, dy/height, &camera_);
+    }
 }
 
 // ================================== scroll callback ==================================

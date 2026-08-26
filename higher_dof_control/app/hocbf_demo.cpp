@@ -44,7 +44,7 @@ int main()
 
         experiments::HocbfExperimentConfig config;
         config.trajectory_type =
-            experiments::HocbfTrajectoryType::Linear;
+            experiments::HocbfTrajectoryType::Ellipse;
         config.home_configuration.resize(7);
         config.home_configuration <<
             0.0, 0.0, 0.0,

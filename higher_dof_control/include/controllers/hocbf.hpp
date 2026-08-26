@@ -7,9 +7,9 @@
 namespace controllers {
 
 struct HocbfParameters {
-    double safety_distance = 0.01;
-    double k1 = 6.0;
-    double k2 = 3.0;
+    double safety_distance = 0.03;
+    double k1 = 5.0;
+    double k2 = 5.0;
 };
 
 struct HocbfInput {

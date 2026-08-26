@@ -28,6 +28,9 @@ public:
     mjvScene* scene();
     void endFrame();
 
+    void applyPerturbation(mjData* data);
+    void clearPerturbation();
+
     bool consumeResetRequest();
     bool consumeStopRequest();
 
@@ -38,7 +41,8 @@ private:
 
     // mouse button callback
     static void mouseButtonCallback(GLFWwindow* window, int button, int act, int mods);
-    void handleMouseButton(int button, int action);
+    void handleMouseButton(int button, int action, int mods);
+    void selectBody(double xpos, double ypos);
 
     // mouse move callback
     static void mouseMoveCallback(GLFWwindow* window, double xpos, double ypos);
@@ -55,11 +59,16 @@ private:
 
     double lastx_ = 0.0;
     double lasty_ = 0.0;
+    double last_left_click_time_ = -1.0;
+    double last_left_click_x_ = 0.0;
+    double last_left_click_y_ = 0.0;
 
     // MuJoCo data structures
     const mjModel* model_;
+    mjData* data_ = nullptr;
     mjvCamera camera_{};                      // abstract camera
     mjvOption option_{};                      // visualization options
+    mjvPerturb perturb_{};                    // mouse perturbation
     mjvScene scene_{};                       // abstract scene
     mjrContext context_{};                     // custom GPU context
 

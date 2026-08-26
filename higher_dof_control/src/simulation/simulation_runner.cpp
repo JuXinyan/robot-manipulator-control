@@ -48,6 +48,9 @@ void SimulationRunner::resetExperiment(
 )
 {
     mj_resetData(model_, data_);
+    if (viewer_ != nullptr) {
+        viewer_->clearPerturbation();
+    }
     experiment.onStart();
     mj_forward(model_, data_);
 }
@@ -150,6 +153,7 @@ SimulationRunResult SimulationRunner::run(
                 || data_->time < duration_seconds.value())) 
         {
             mj_step1(model_, data_);
+            viewer_->applyPerturbation(data_);
             experiment.onControlStep(data_->time);
             mj_step2(model_, data_);
             experiment.onPhysicsStepCompleted(data_->time);

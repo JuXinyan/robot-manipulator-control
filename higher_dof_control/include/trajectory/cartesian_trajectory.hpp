@@ -12,6 +12,20 @@ struct CartesianReference {
     Eigen::Vector3d angular_acceleration = Eigen::Vector3d::Zero();
 };
 
+class HoldPoseTrajectory {
+public:
+    HoldPoseTrajectory(
+        const Eigen::Vector3d& position,
+        const Eigen::Matrix3d& orientation
+    );
+
+    CartesianReference sample(double t) const;
+
+private:
+    Eigen::Vector3d position_;
+    Eigen::Matrix3d orientation_;
+};
+
 class EllipseTrajectory{
 public:
     EllipseTrajectory(

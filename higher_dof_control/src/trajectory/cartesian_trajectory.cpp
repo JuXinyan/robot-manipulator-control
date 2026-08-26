@@ -6,6 +6,28 @@
 
 namespace trajectory{
 
+HoldPoseTrajectory::HoldPoseTrajectory(
+    const Eigen::Vector3d& position,
+    const Eigen::Matrix3d& orientation
+)
+    : position_(position),
+      orientation_(orientation)
+{
+    if (!position_.allFinite() || !orientation_.allFinite()) {
+        throw std::invalid_argument(
+            "HoldPoseTrajectory: pose must contain finite values."
+        );
+    }
+}
+
+CartesianReference HoldPoseTrajectory::sample(double) const
+{
+    CartesianReference reference;
+    reference.position = position_;
+    reference.orientation = orientation_;
+    return reference;
+}
+
 EllipseTrajectory::EllipseTrajectory(
     double omega, 
     const Eigen::Vector2d& ellipseSemiAxisLength,
