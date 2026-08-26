@@ -9,12 +9,71 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Geometry>
+
 #include "math/collision_geometry.hpp"
 #include "robot/robot_state.hpp"
 
 namespace experiments {
 
 namespace {
+
+Eigen::Matrix3d ellipseOrientation(
+    const Eigen::Matrix3d& home_orientation,
+    const Eigen::Vector3d& rotation_degrees
+)
+{
+    const double degrees_to_radians = std::numbers::pi / 180.0;
+    const Eigen::AngleAxisd rotation_x(
+        rotation_degrees(0) * degrees_to_radians,
+        Eigen::Vector3d::UnitX()
+    );
+    const Eigen::AngleAxisd rotation_y(
+        rotation_degrees(1) * degrees_to_radians,
+        Eigen::Vector3d::UnitY()
+    );
+    const Eigen::AngleAxisd rotation_z(
+        rotation_degrees(2) * degrees_to_radians,
+        Eigen::Vector3d::UnitZ()
+    );
+    return home_orientation
+        * (rotation_x * rotation_y * rotation_z).toRotationMatrix();
+}
+
+trajectory::EllipseArcTrajectory makeHomeStartedEllipseArc(
+    const fr3::Fr3Mujoco& robot,
+    const HocbfExperimentConfig& config
+)
+{
+    const auto home_kinematics = robot.evaluateKinematics(
+        config.home_configuration
+    );
+    const Eigen::Vector3d home_position =
+        home_kinematics.T_ee.block<3, 1>(0, 3);
+    const Eigen::Matrix3d orientation = ellipseOrientation(
+        home_kinematics.T_ee.block<3, 3>(0, 0),
+        config.ellipse_arc_rotation_degrees
+    );
+    const Eigen::Vector3d local_start(
+        config.ellipse_arc_axes_length(0)
+            * std::cos(config.ellipse_arc_start_angle),
+        config.ellipse_arc_axes_length(1)
+            * std::sin(config.ellipse_arc_start_angle),
+        0.0
+    );
+    const Eigen::Vector3d center = home_position
+        + config.ellipse_arc_center_shift
+        - orientation * local_start;
+
+    return trajectory::EllipseArcTrajectory(
+        config.ellipse_arc_angular_speed,
+        config.ellipse_arc_axes_length,
+        orientation,
+        center,
+        config.ellipse_arc_start_angle,
+        config.ellipse_arc_end_angle
+    );
+}
 
 trajectory::LinearOscillationTrajectory makeHomeStartedLine(
     const fr3::Fr3Mujoco& robot,
@@ -61,6 +120,8 @@ HocbfTrajectory makeHocbfTrajectory(
                 config.ellipse_shift_distances,
                 config.ellipse_rotation_degrees
             );
+        case HocbfTrajectoryType::EllipseArc:
+            return makeHomeStartedEllipseArc(robot, config);
         case HocbfTrajectoryType::Linear:
             return makeHomeStartedLine(robot, config);
         case HocbfTrajectoryType::Hold:
@@ -76,6 +137,10 @@ std::optional<TrajectoryOverlay> makeTrajectoryOverlay(
     if (const auto* ellipse =
             std::get_if<trajectory::EllipseTrajectory>(&trajectory)) {
         return TrajectoryOverlay(*ellipse);
+    }
+    if (const auto* arc =
+            std::get_if<trajectory::EllipseArcTrajectory>(&trajectory)) {
+        return TrajectoryOverlay(*arc);
     }
     if (const auto* line =
             std::get_if<trajectory::LinearOscillationTrajectory>(&trajectory)) {
@@ -124,6 +189,27 @@ void validateHocbfExperimentConfig(
         );
     }
     if (
+        config.trajectory_type == HocbfTrajectoryType::EllipseArc &&
+        (
+            !config.ellipse_arc_axes_length.allFinite() ||
+            (config.ellipse_arc_axes_length.array() <= 0.0).any() ||
+            !config.ellipse_arc_center_shift.allFinite() ||
+            !config.ellipse_arc_rotation_degrees.allFinite() ||
+            !std::isfinite(config.ellipse_arc_angular_speed) ||
+            !std::isfinite(config.ellipse_arc_start_angle) ||
+            !std::isfinite(config.ellipse_arc_end_angle) ||
+            config.ellipse_arc_angular_speed <= 0.0 ||
+            std::abs(
+                config.ellipse_arc_end_angle
+                - config.ellipse_arc_start_angle
+            ) < 1e-12
+        )
+    ) {
+        throw std::invalid_argument(
+            "Ellipse arc config must define positive axes and angular speed, finite geometry, and distinct endpoint angles."
+        );
+    }
+    if (
         config.trajectory_type == HocbfTrajectoryType::Linear &&
         (
             !std::isfinite(config.linear_cycle_period) ||
@@ -156,7 +242,9 @@ HocbfExperiment::HocbfExperiment(
           robot_.jointLimits(),
           config_.centering_gain,
           config_.nullspace_damping,
-          static_cast<Eigen::Index>(fr3::Fr3Mujoco::kDof)
+          config_.enable_hocbf_constraints
+              ? static_cast<Eigen::Index>(fr3::Fr3Mujoco::kDof)
+              : 0
       ),
       trajectory_(makeHocbfTrajectory(robot_, config_)),
       overlay_(makeTrajectoryOverlay(trajectory_)),
@@ -182,7 +270,9 @@ void HocbfExperiment::onStart()
         config_,
         joint_limits,
         desired_orientation_,
-        "Inverse-dynamics QP + HOCBF",
+        config_.enable_hocbf_constraints
+            ? "Inverse-dynamics QP + HOCBF"
+            : "Inverse-dynamics QP (HOCBF ablation baseline)",
         robot_.timeStep()
     );
     if (config_.trajectory_type != HocbfTrajectoryType::Ellipse) {
@@ -200,6 +290,38 @@ void HocbfExperiment::onStart()
             {"linear_cycle_period_s", metadataValue(config_.linear_cycle_period)},
             {"linear_displacement_m", metadataValue(config_.linear_displacement)}
         });
+    } else if (config_.trajectory_type == HocbfTrajectoryType::EllipseArc) {
+        metadata.insert(metadata.end(), {
+            {"trajectory_type", "home_started_ellipse_arc"},
+            {
+                "ellipse_arc_axes_length_m",
+                metadataValue(config_.ellipse_arc_axes_length)
+            },
+            {
+                "ellipse_arc_center_shift_m",
+                metadataValue(config_.ellipse_arc_center_shift)
+            },
+            {
+                "ellipse_arc_rotation_degrees",
+                metadataValue(config_.ellipse_arc_rotation_degrees)
+            },
+            {
+                "ellipse_arc_angular_speed_rad_s",
+                metadataValue(config_.ellipse_arc_angular_speed)
+            },
+            {
+                "ellipse_arc_start_angle_rad",
+                metadataValue(config_.ellipse_arc_start_angle)
+            },
+            {
+                "ellipse_arc_end_angle_rad",
+                metadataValue(config_.ellipse_arc_end_angle)
+            },
+            {
+                "ellipse_arc_center_semantics",
+                "home_position_plus_center_shift_minus_rotated_start_point"
+            }
+        });
     } else if (config_.trajectory_type == HocbfTrajectoryType::Hold) {
         metadata.push_back({"trajectory_type", "hold_current_pose"});
     }
@@ -213,7 +335,20 @@ void HocbfExperiment::onStart()
     const math::collision::ObstacleGeometry obstacle_geometry =
         robot_.obstacleGeometry();
     metadata.insert(metadata.end(), {
-        {"controller_type", "inverse_dynamics_qp_hocbf"},
+        {
+            "controller_type",
+            config_.enable_hocbf_constraints
+                ? "inverse_dynamics_qp_hocbf"
+                : "inverse_dynamics_qp"
+        },
+        {
+            "ablation_group",
+            config_.enable_hocbf_constraints ? "qp_hocbf" : "baseline_qp"
+        },
+        {
+            "hocbf_constraints_enabled",
+            config_.enable_hocbf_constraints ? "true" : "false"
+        },
         {
             "profiling_scope",
             "onControlStep through setTorque, excluding log serialization"
@@ -238,6 +373,18 @@ void HocbfExperiment::onStart()
         {"hocbf_safety_distance_m", metadataValue(config_.hocbf.safety_distance)},
         {"hocbf_k1", metadataValue(config_.hocbf.k1)},
         {"hocbf_k2", metadataValue(config_.hocbf.k2)},
+        {
+            "minimum_evaluated_clearance_scope",
+            "links_passing_bounding_sphere_broad_phase"
+        },
+        {
+            "hocbf_raw_metric_scope",
+            "h_over_broad_phase_candidates;psi1_and_constraint_violation_over_active_links"
+        },
+        {
+            "hocbf_raw_metrics_computed_when_constraints_disabled",
+            "true"
+        },
         {"position_kp", metadataValue(config_.position_kp)},
         {"position_kd", metadataValue(config_.position_kd)},
         {"orientation_kp", metadataValue(config_.orientation_kp)},
@@ -264,6 +411,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
     std::size_t active_link_count = 0;
     std::size_t numerical_link_point_slow_path_count = 0;
     std::size_t numerical_link_point_fallback_count = 0;
+    HocbfStepMetrics hocbf_metrics;
     const robot::JointState joint_state{robot_.q(), robot_.dq()};
 
     auto reference = sampleTrajectory(trajectory_, simulation_time);
@@ -316,6 +464,20 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 obstacle_geometry
             );
         if (
+            !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m) ||
+            closest_points.clearance
+                < hocbf_metrics.minimum_evaluated_clearance_m
+        ) {
+            hocbf_metrics.minimum_evaluated_clearance_m =
+                closest_points.clearance;
+        }
+        const double h = closest_points.clearance
+            - config_.hocbf.safety_distance;
+        if (!std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
+            || h < hocbf_metrics.minimum_hocbf_h_m) {
+            hocbf_metrics.minimum_hocbf_h_m = h;
+        }
+        if (
             closest_points.clearance
             >= config_.activation_threshold
         ) {
@@ -359,6 +521,16 @@ void HocbfExperiment::onControlStep(double simulation_time)
         hocbf_input.normal = closest_points.normal;
         hocbf_input.clearance = closest_points.clearance;
 
+        const Eigen::Vector3d collision_point_velocity =
+            hocbf_input.collision_point_jacobian * joint_state.velocity;
+        const double psi1 = closest_points.normal.dot(
+            collision_point_velocity
+        ) + config_.hocbf.k1 * h;
+        if (!std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
+            || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s) {
+            hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
+        }
+
         active_constraints.push_back(
             constraints::buildHocbfConstraint(
                 hocbf_input,
@@ -396,6 +568,13 @@ void HocbfExperiment::onControlStep(double simulation_time)
             active_constraints[static_cast<std::size_t>(index)].upper_bound;
     }
 
+    const std::optional<controllers::JointAccelerationLinearConstraints>
+        applied_hocbf_constraints = config_.enable_hocbf_constraints
+            ? std::optional<controllers::JointAccelerationLinearConstraints>(
+                hocbf_constraints
+            )
+            : std::nullopt;
+
     latest_control_result_ = controller_.computeControl(
         reference,
         cartesian_state,
@@ -406,10 +585,20 @@ void HocbfExperiment::onControlStep(double simulation_time)
         robot_.biasCompensation(),
         robot_.timeStep(),
         config_.joint_acceleration_weight,
-        std::optional<controllers::JointAccelerationLinearConstraints>(
-            hocbf_constraints
-        )
+        applied_hocbf_constraints
     );
+
+    if (active_constraint_count > 0
+        && latest_control_result_.joint_acceleration.allFinite()) {
+        hocbf_metrics.maximum_constraint_violation_m_s2 = std::max(
+            0.0,
+            (
+                hocbf_constraints.coefficients
+                    * latest_control_result_.joint_acceleration
+                - hocbf_constraints.upper_bounds
+            ).maxCoeff()
+        );
+    }
 
     robot_.setTorque(latest_control_result_.torque);
 
@@ -455,7 +644,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         latest_control_result_.solver_succeeded ? 1.0 : 0.0,
         error.position,
         error.orientation,
-        latest_profiling_
+        latest_profiling_,
+        hocbf_metrics
     );
 }
 

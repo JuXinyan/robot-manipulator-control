@@ -46,6 +46,34 @@ private:
     Eigen::Matrix<double, 3, 2> ellipse_shape_matrix_;
 };
 
+class EllipseArcTrajectory {
+public:
+    // start_angle and end_angle define the traversal direction;
+    // angular_speed is the positive cruise-speed magnitude.
+    EllipseArcTrajectory(
+        double angular_speed,
+        const Eigen::Vector2d& ellipse_semi_axis_length,
+        const Eigen::Matrix3d& ellipse_orientation,
+        const Eigen::Vector3d& ellipse_center,
+        double start_angle,
+        double end_angle
+    );
+
+    double period() const;
+
+    CartesianReference sample(double t) const;
+
+private:
+    double angular_speed_;
+    Eigen::Vector2d ellipse_semi_axis_length_;
+    Eigen::Matrix3d ellipse_orientation_;
+    Eigen::Vector3d ellipse_center_;
+    double start_angle_;
+    double angular_span_;
+    double half_period_;
+    double acceleration_duration_;
+};
+
 class LinearOscillationTrajectory{
 public:    
     LinearOscillationTrajectory(
@@ -62,8 +90,6 @@ private:
     Eigen::Vector3d start_position_;
     Eigen::Vector3d end_position_;
     Eigen::Vector3d displacement_;
-
-    Eigen::Vector3d trapezoidalVelocity(const double tau, const double t_a) const;
 };
 
 } // namespace trajectory

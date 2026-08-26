@@ -209,7 +209,8 @@ void ExperimentLog::beginControlStep(
     const double solver_status,
     const Eigen::Vector3d& position_error,
     const Eigen::Vector3d& orientation_error,
-    const ControlStepProfiling& profiling
+    const ControlStepProfiling& profiling,
+    const HocbfStepMetrics& hocbf_metrics
 )
 {
     if (pending_sample_.has_value()) {
@@ -259,6 +260,12 @@ void ExperimentLog::beginControlStep(
     sample.numerical_link_point_fallback_count =
         profiling.numerical_link_point_fallback_count;
     sample.fallback_activated = profiling.fallback_activated;
+    sample.minimum_evaluated_clearance_m =
+        hocbf_metrics.minimum_evaluated_clearance_m;
+    sample.minimum_hocbf_h_m = hocbf_metrics.minimum_hocbf_h_m;
+    sample.minimum_hocbf_psi1_m_s = hocbf_metrics.minimum_hocbf_psi1_m_s;
+    sample.maximum_hocbf_constraint_violation_m_s2 =
+        hocbf_metrics.maximum_constraint_violation_m_s2;
     pending_sample_ = std::move(sample);
 
     summary_.position_error_squared_sum +=
@@ -510,7 +517,11 @@ void ExperimentLog::writeCsv() const
            << ",fallback_qp_solve_time_us"
            << ",active_link_count,numerical_link_point_slow_path_count"
            << ",numerical_link_point_fallback_count"
-           << ",fallback_activated\n";
+           << ",fallback_activated"
+           << ",minimum_evaluated_clearance_m"
+           << ",minimum_hocbf_h_m"
+           << ",minimum_hocbf_psi1_m_s"
+           << ",maximum_hocbf_constraint_violation_m_s2\n";
 
     for (const ControlStepLogSample& sample : samples_) {
         output << sample.time;
@@ -536,6 +547,10 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.numerical_link_point_slow_path_count
                << ',' << sample.numerical_link_point_fallback_count
                << ',' << sample.fallback_activated
+               << ',' << sample.minimum_evaluated_clearance_m
+               << ',' << sample.minimum_hocbf_h_m
+               << ',' << sample.minimum_hocbf_psi1_m_s
+               << ',' << sample.maximum_hocbf_constraint_violation_m_s2
                << '\n';
     }
 }
@@ -794,7 +809,7 @@ ExperimentMetadata makeCommonExperimentMetadata(
 )
 {
     return {
-        {"format_version", "2"},
+        {"format_version", "3"},
         {"controller_name", controller_name},
         {"model_path", config.model_path.string()},
         {"control_period_s", metadataValue(control_timestep)},
@@ -1053,6 +1068,17 @@ TrajectoryOverlay::TrajectoryOverlay(
     : geometries_(makeTrajectoryOverlayGeometries(
           trajectory,
           trajectory.period(),
+          segment_count))
+{
+}
+
+TrajectoryOverlay::TrajectoryOverlay(
+    const trajectory::EllipseArcTrajectory& trajectory,
+    const std::size_t segment_count
+)
+    : geometries_(makeTrajectoryOverlayGeometries(
+          trajectory,
+          trajectory.period() * 0.5,
           segment_count))
 {
 }

@@ -16,30 +16,39 @@ namespace experiments {
 
 enum class HocbfTrajectoryType {
     Ellipse,
+    EllipseArc,
     Linear,
     Hold
 };
 
 using HocbfTrajectory = std::variant<
     trajectory::EllipseTrajectory,
+    trajectory::EllipseArcTrajectory,
     trajectory::LinearOscillationTrajectory,
     trajectory::HoldPoseTrajectory
 >;
 
 struct HocbfExperimentConfig : QpExperimentConfig {
+    bool enable_hocbf_constraints = true;
     constraints::HocbfParameters hocbf;
-    HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::Ellipse;
+    HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::EllipseArc;
     double linear_cycle_period = 5.0;
     Eigen::Vector3d linear_displacement = Eigen::Vector3d(-0.1, -0.44, -0.2);
     std::array<double, fr3::Fr3Mujoco::kDof> link_capsule_radii = {
         0.09, 0.09, 0.08, 0.08, 0.075, 0.07, 0.06
     };
 
-    double angular_frequency = 40.0 / 180.0 * std::numbers::pi;
+    double angular_frequency = 80.0 / 180.0 * std::numbers::pi;
 
-    Eigen::Vector2d ellipse_axes_length = Eigen::Vector2d(0.25, 0.15);
-    Eigen::Vector3d ellipse_shift_distances = Eigen::Vector3d(-0.2, -0.12, +0.02);
-    Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(90.0, 0.0, -50.0);
+    Eigen::Vector2d ellipse_arc_axes_length = Eigen::Vector2d(0.23, 0.25);
+    // Eigen::Vector3d ellipse_arc_center_shift = Eigen::Vector3d::Zero();
+    Eigen::Vector3d ellipse_arc_center_shift = Eigen::Vector3d(-0.21, -0.01, +0.02);
+    Eigen::Vector3d ellipse_arc_rotation_degrees =
+        Eigen::Vector3d(10.0, -10.0, -30.0);
+    double ellipse_arc_angular_speed =
+        70.0 / 180.0 * std::numbers::pi;
+    double ellipse_arc_start_angle = -0.7 * std::numbers::pi;
+    double ellipse_arc_end_angle = 0.37 * std::numbers::pi;
 
     double broad_phase_threshold = 0.4;
     double activation_threshold = 0.2;

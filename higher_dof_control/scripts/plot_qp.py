@@ -50,6 +50,13 @@ LIMIT_COLOR = "#CC6677"
 SUCCESS_COLOR = "#228833"
 CARTESIAN_IMPEDANCE_LABEL = "Cartesian impedance + damped nullspace"
 CONSTRAINED_QP_LABEL = "Constrained inverse-dynamics QP"
+HOCBF_QP_LABEL = "Inverse-dynamics QP + HOCBF"
+HOCBF_RAW_COLUMNS = [
+    "minimum_evaluated_clearance_m",
+    "minimum_hocbf_h_m",
+    "minimum_hocbf_psi1_m_s",
+    "maximum_hocbf_constraint_violation_m_s2",
+]
 JOINT_COLORS = plt.get_cmap("tab10").colors[:JOINT_COUNT]
 NEAR_LIMIT_THRESHOLD = 0.95
 VIOLATION_TOLERANCE = 1e-05
@@ -219,6 +226,100 @@ def rotation_z(angle: float) -> np.ndarray:
     return np.array([[cosine, -sine, 0.0], [sine, cosine, 0.0], [0.0, 0.0, 1.0]])
 
 
+def reconstruct_target_position(
+    time: np.ndarray,
+    home_position: np.ndarray,
+    home_orientation: np.ndarray,
+    metadata: dict[str, str],
+) -> np.ndarray:
+    trajectory_type = metadata.get("trajectory_type", "home_centered_ellipse")
+    if trajectory_type == "home_centered_ellipse":
+        axes = metadata_array(metadata, "ellipse_axes_length_m")
+        shift = metadata_array(metadata, "ellipse_shift_distances_m")
+        angles = np.deg2rad(metadata_array(metadata, "ellipse_rotation_degrees"))
+        ellipse_orientation = home_orientation @ (
+            rotation_x(angles[0]) @ rotation_y(angles[1]) @ rotation_z(angles[2])
+        )
+        ellipse_center = home_position + shift
+        omega = float(metadata["trajectory_angular_frequency_rad_s"])
+        phase = np.column_stack(
+            (
+                axes[0] * np.cos(omega * time),
+                axes[1] * np.sin(omega * time),
+                np.zeros_like(time),
+            )
+        )
+        return ellipse_center + phase @ ellipse_orientation.T
+    if trajectory_type == "home_started_ellipse_arc":
+        axes = metadata_array(metadata, "ellipse_arc_axes_length_m")
+        center_shift = metadata_array(metadata, "ellipse_arc_center_shift_m")
+        angles = np.deg2rad(
+            metadata_array(metadata, "ellipse_arc_rotation_degrees")
+        )
+        ellipse_orientation = home_orientation @ (
+            rotation_x(angles[0]) @ rotation_y(angles[1]) @ rotation_z(angles[2])
+        )
+        angular_speed = float(metadata["ellipse_arc_angular_speed_rad_s"])
+        start_angle = float(metadata["ellipse_arc_start_angle_rad"])
+        end_angle = float(metadata["ellipse_arc_end_angle_rad"])
+        angular_span = end_angle - start_angle
+        traversal_duration = abs(angular_span) / angular_speed
+        acceleration_duration = min(1.0, 0.5 * traversal_duration)
+        half_period = traversal_duration + acceleration_duration
+        cycle_time = np.mod(time, 2.0 * half_period)
+        is_forward = cycle_time < half_period
+        tau = np.where(is_forward, cycle_time, cycle_time - half_period)
+        deceleration_start = half_period - acceleration_duration
+        after_acceleration = np.maximum(0.0, tau - acceleration_duration)
+        after_deceleration = np.maximum(0.0, tau - deceleration_start)
+        integrated_velocity_scale = (
+            tau**2 - after_acceleration**2 - after_deceleration**2
+        ) / (2.0 * acceleration_duration)
+        forward_phase = integrated_velocity_scale / traversal_duration
+        ping_pong_phase = np.where(
+            is_forward, forward_phase, 1.0 - forward_phase
+        )
+        arc_angle = start_angle + angular_span * ping_pong_phase
+        local_start = np.array(
+            [axes[0] * np.cos(start_angle), axes[1] * np.sin(start_angle), 0.0]
+        )
+        ellipse_center = (
+            home_position + center_shift - ellipse_orientation @ local_start
+        )
+        local_position = np.column_stack(
+            (
+                axes[0] * np.cos(arc_angle),
+                axes[1] * np.sin(arc_angle),
+                np.zeros_like(time),
+            )
+        )
+        return ellipse_center + local_position @ ellipse_orientation.T
+    if trajectory_type == "home_started_linear_oscillation":
+        cycle_period = float(metadata["linear_cycle_period_s"])
+        displacement = metadata_array(metadata, "linear_displacement_m")
+        half_period = 0.5 * cycle_period
+        acceleration_time = 1.0
+        phase = np.mod(time, cycle_period)
+        is_forward = phase < half_period
+        tau = np.where(is_forward, phase, phase - half_period)
+        deceleration_start = half_period - acceleration_time
+        integrated_velocity_scale = (
+            tau**2
+            - np.maximum(0.0, tau - acceleration_time) ** 2
+            - np.maximum(0.0, tau - deceleration_start) ** 2
+        ) / (2.0 * acceleration_time)
+        maximum_velocity = displacement / (half_period - acceleration_time)
+        traveled = integrated_velocity_scale[:, None] * maximum_velocity
+        return np.where(
+            is_forward[:, None],
+            home_position + traveled,
+            home_position + displacement - traveled,
+        )
+    if trajectory_type == "hold_current_pose":
+        return np.repeat(home_position[None, :], len(time), axis=0)
+    raise ValueError(f"Unsupported trajectory_type: {trajectory_type}")
+
+
 def reconstruct_offline_metrics(data: pd.DataFrame, metadata: dict[str, str]) -> pd.DataFrame:
     model_path = Path(metadata.get("model_path", ""))
     if not model_path.is_absolute():
@@ -253,20 +354,11 @@ def reconstruct_offline_metrics(data: pd.DataFrame, metadata: dict[str, str]) ->
     (home_position, home_orientation) = evaluate_pose(
         metadata_array(metadata, "initial_joint_configuration_rad")
     )
-    axes = metadata_array(metadata, "ellipse_axes_length_m")
-    shift = metadata_array(metadata, "ellipse_shift_distances_m")
-    angles = np.deg2rad(metadata_array(metadata, "ellipse_rotation_degrees"))
-    ellipse_orientation = home_orientation @ (
-        rotation_x(angles[0]) @ rotation_y(angles[1]) @ rotation_z(angles[2])
-    )
-    ellipse_center = home_position + shift
-    omega = float(metadata["trajectory_angular_frequency_rad_s"])
     desired_orientation = metadata_array(metadata, "fixed_orientation_reference")
     time = data["time"].to_numpy(dtype=float)
-    phase = np.column_stack(
-        (axes[0] * np.cos(omega * time), axes[1] * np.sin(omega * time), np.zeros_like(time))
+    target_position = reconstruct_target_position(
+        time, home_position, home_orientation, metadata
     )
-    target_position = ellipse_center + phase @ ellipse_orientation.T
     joint_position = data[RAW_JOINT_POSITION_COLUMNS].to_numpy(dtype=float)
     joint_velocity = data[RAW_JOINT_VELOCITY_COLUMNS].to_numpy(dtype=float)
     actual_position = np.empty((len(data), 3))
@@ -1504,6 +1596,146 @@ def save_summaries(
     print(summary.to_string(index=False))
 
 
+def validate_hocbf_ablation_pair(
+    baseline_data: pd.DataFrame, hocbf_data: pd.DataFrame, start_time: float = 0.0
+) -> None:
+    baseline_metadata = baseline_data.attrs.get("metadata", {})
+    hocbf_metadata = hocbf_data.attrs.get("metadata", {})
+    expected_differences = {
+        "ablation_group", "controller_name", "controller_type", "hocbf_constraints_enabled"
+    }
+    actual_differences = {
+        key for key in baseline_metadata.keys() | hocbf_metadata.keys()
+        if baseline_metadata.get(key) != hocbf_metadata.get(key)
+    }
+    unexpected_differences = actual_differences - expected_differences
+    if unexpected_differences:
+        raise ValueError(f"HOCBF ablation metadata differs outside the controller switch: {sorted(unexpected_differences)}")
+    if baseline_metadata.get("hocbf_constraints_enabled") != "false":
+        raise ValueError("The baseline log has HOCBF constraints enabled.")
+    if hocbf_metadata.get("hocbf_constraints_enabled") != "true":
+        raise ValueError("The HOCBF log does not have HOCBF constraints enabled.")
+    baseline_time = baseline_data["time"].to_numpy(dtype=float)
+    hocbf_time = hocbf_data["time"].to_numpy(dtype=float)
+    if baseline_time.shape != hocbf_time.shape or not np.allclose(baseline_time, hocbf_time, rtol=0.0, atol=1e-12):
+        raise ValueError("HOCBF ablation logs do not use the same sample time grid.")
+    initial_columns = [*RAW_JOINT_POSITION_COLUMNS, *RAW_JOINT_VELOCITY_COLUMNS]
+    if not np.allclose(baseline_data.loc[0, initial_columns].to_numpy(dtype=float), hocbf_data.loc[0, initial_columns].to_numpy(dtype=float), rtol=0.0, atol=1e-12):
+        raise ValueError("HOCBF ablation logs do not start from the same joint state.")
+    for path_label, data in (("baseline", baseline_data), ("HOCBF", hocbf_data)):
+        missing = [column for column in HOCBF_RAW_COLUMNS if column not in data]
+        if missing:
+            raise ValueError(f"The {path_label} log is missing HOCBF columns: {missing}")
+        window = analysis_window(data, start_time)
+        unavailable = [column for column in HOCBF_RAW_COLUMNS if not data[column].loc[window.index].notna().any()]
+        if unavailable:
+            raise ValueError(f"The {path_label} analysis window has no observations for: {unavailable}")
+
+
+def analyze_hocbf_ablation(
+    baseline_data: pd.DataFrame,
+    hocbf_data: pd.DataFrame,
+    output_directory: Path,
+    start_time: float,
+) -> None:
+    validate_hocbf_ablation_pair(baseline_data, hocbf_data, start_time)
+    baseline_metadata = baseline_data.attrs.get("metadata", {})
+    hocbf_metadata = hocbf_data.attrs.get("metadata", {})
+    baseline_window = analysis_window(baseline_data, start_time)
+    hocbf_window = analysis_window(hocbf_data, start_time)
+    for path_label, data in (("baseline", baseline_window), ("HOCBF", hocbf_window)):
+        unavailable = [column for column in HOCBF_RAW_COLUMNS if not data[column].notna().any()]
+        if unavailable:
+            raise ValueError(
+                f"The {path_label} analysis window has no observations for: {unavailable}"
+            )
+    (figure, axes) = plt.subplots(2, 2, figsize=(13, 9), layout="constrained")
+    labels_and_data = (
+        (CONSTRAINED_QP_LABEL, baseline_window, PRIMARY_COLOR),
+        (HOCBF_QP_LABEL, hocbf_window, SECONDARY_COLOR),
+    )
+    for label, data, color in labels_and_data:
+        axes[0, 0].plot(data["time"], data["position_error_mm"], color=color, label=label)
+        axes[0, 1].plot(data["time"], data["condition_number"], color=color, label=label)
+        axes[1, 0].plot(
+            data["time"],
+            1000.0 * data["minimum_evaluated_clearance_m"],
+            color=color,
+            label=label,
+        )
+        axes[1, 1].plot(
+            data["time"],
+            data["maximum_hocbf_constraint_violation_m_s2"],
+            color=color,
+            label=label,
+        )
+    safety_distance_mm = 1000.0 * float(hocbf_metadata["hocbf_safety_distance_m"])
+    axes[1, 0].axhline(
+        safety_distance_mm,
+        color=LIMIT_COLOR,
+        linestyle="--",
+        label="Safety distance",
+    )
+    axis_settings = (
+        (axes[0, 0], "Position error", "Error [mm]"),
+        (axes[0, 1], "Jacobian condition number", "Condition number"),
+        (axes[1, 0], "Minimum evaluated clearance", "Clearance [mm]"),
+        (axes[1, 1], "HOCBF constraint violation", "Violation [m/s²]"),
+    )
+    for axis, title, ylabel in axis_settings:
+        axis.set_title(title)
+        axis.set_xlabel("Time [s]")
+        axis.set_ylabel(ylabel)
+        axis.legend()
+    axes[1, 1].set_yscale("symlog", linthresh=1e-7)
+    figure.suptitle("FR3 inverse-dynamics QP HOCBF ablation", fontsize=14, fontweight="semibold")
+    save_figure(figure, output_directory, "hocbf_ablation.png")
+
+    summary_rows = []
+    for label, data, _ in labels_and_data:
+        summary_rows.extend(
+            [
+                {
+                    "controller": label,
+                    "metric": "position_rmse_mm",
+                    "value": float(np.sqrt(np.mean(data["position_error_mm"] ** 2))),
+                },
+                {
+                    "controller": label,
+                    "metric": "minimum_clearance_m",
+                    "value": float(data["minimum_evaluated_clearance_m"].min()),
+                },
+                {
+                    "controller": label,
+                    "metric": "minimum_hocbf_h_m",
+                    "value": float(data["minimum_hocbf_h_m"].min()),
+                },
+                {
+                    "controller": label,
+                    "metric": "minimum_hocbf_psi1_m_s",
+                    "value": float(data["minimum_hocbf_psi1_m_s"].min()),
+                },
+                {
+                    "controller": label,
+                    "metric": "maximum_hocbf_constraint_violation_m_s2",
+                    "value": float(data["maximum_hocbf_constraint_violation_m_s2"].max()),
+                },
+            ]
+        )
+        for column in HOCBF_RAW_COLUMNS:
+            summary_rows.append(
+                {
+                    "controller": label,
+                    "metric": f"{column}_available_sample_count",
+                    "value": int(data[column].notna().sum()),
+                }
+            )
+    output_directory.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(summary_rows).to_csv(
+        output_directory / "hocbf_ablation_summary.csv", index=False
+    )
+
+
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Analyze FR3 inverse-dynamics QP experiment logs.")
     parser.add_argument(
@@ -1518,6 +1750,12 @@ def parse_arguments() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_REDUNDANCY_LOG_PATH,
         help="Path to the damped-least-squares redundancy experiment CSV log.",
+    )
+    parser.add_argument(
+        "--hocbf-csv",
+        type=Path,
+        default=None,
+        help="QP + HOCBF CSV; enables strict HOCBF ablation analysis against csv_path.",
     )
     parser.add_argument(
         "--output-dir",
@@ -1554,6 +1792,19 @@ def main() -> None:
     args = parse_arguments()
     configure_plot_style()
     data = load_experiment(args.csv_path)
+    output_directory = args.output_dir or args.csv_path.parent
+    if args.hocbf_csv is not None:
+        hocbf_data = load_experiment(args.hocbf_csv)
+        analyze_hocbf_ablation(
+            data,
+            hocbf_data,
+            output_directory,
+            args.analysis_start,
+        )
+        print(f"Saved HOCBF ablation analysis to: {output_directory.resolve()}")
+        if not args.no_show:
+            plt.show()
+        return
     redundancy_data = load_redundancy_experiment(args.redundancy_csv)
     if args.limits_json is not None:
         limits = load_joint_limits(args.limits_json)
@@ -1575,7 +1826,6 @@ def main() -> None:
         limits = load_joint_limits(None)
     add_offline_constraint_metrics(data, limits)
     add_offline_constraint_metrics(redundancy_data, limits)
-    output_directory = args.output_dir or args.csv_path.parent
     if args.limits_json is None and "metadata" in data.attrs:
         print("Using the exact joint limits saved in experiment metadata.")
     elif args.limits_json is None:

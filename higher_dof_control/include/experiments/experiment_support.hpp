@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <ostream>
 #include <vector>
 #include <numbers>
@@ -67,6 +68,14 @@ struct ControlStepLogSample {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
+    double minimum_evaluated_clearance_m =
+        std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_h_m =
+        std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_psi1_m_s =
+        std::numeric_limits<double>::quiet_NaN();
+    double maximum_hocbf_constraint_violation_m_s2 =
+        std::numeric_limits<double>::quiet_NaN();
 };
 
 struct ControlStepProfiling {
@@ -84,6 +93,17 @@ struct ControlStepProfiling {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
+};
+
+struct HocbfStepMetrics {
+    double minimum_evaluated_clearance_m =
+        std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_h_m =
+        std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_psi1_m_s =
+        std::numeric_limits<double>::quiet_NaN();
+    double maximum_constraint_violation_m_s2 =
+        std::numeric_limits<double>::quiet_NaN();
 };
 
 class ExperimentLog {
@@ -105,7 +125,8 @@ public:
         double solver_status,
         const Eigen::Vector3d& position_error,
         const Eigen::Vector3d& orientation_error,
-        const ControlStepProfiling& profiling = {}
+        const ControlStepProfiling& profiling = {},
+        const HocbfStepMetrics& hocbf_metrics = {}
     );
 
     void completePhysicsStep(
@@ -256,6 +277,11 @@ class TrajectoryOverlay {
 public:
     explicit TrajectoryOverlay(
         const trajectory::EllipseTrajectory& trajectory,
+        std::size_t segment_count = 100
+    );
+
+    explicit TrajectoryOverlay(
+        const trajectory::EllipseArcTrajectory& trajectory,
         std::size_t segment_count = 100
     );
 
