@@ -4,11 +4,11 @@
 
 #include "controllers/inverse_dynamics_qp_controller.hpp"
 
-namespace controllers {
+namespace constraints {
 
 struct HocbfParameters {
-    double safety_distance = 0.03;
-    double k1 = 5.0;
+    double safety_distance = 0.05;
+    double k1 = 6.0;
     double k2 = 5.0;
 };
 
@@ -22,9 +22,9 @@ struct HocbfInput {
     double obstacle_radius = 0.0;
 };
 
-JointAccelerationLinearConstraint buildHocbfConstraint(
+controllers::JointAccelerationLinearConstraint buildHocbfConstraint(
     const HocbfInput& input,
     const HocbfParameters& parameters
 );
 
-}  // namespace controllers
+}  // namespace constraints

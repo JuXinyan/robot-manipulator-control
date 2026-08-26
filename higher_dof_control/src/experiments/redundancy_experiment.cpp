@@ -176,8 +176,8 @@ void RedundancyExperiment::onControlStep(double simulation_time)
         unavailableJointValues(joint_state.position.size()),
         std::numeric_limits<double>::quiet_NaN(),
         std::numeric_limits<double>::quiet_NaN(),
-        error.position.norm(),
-        error.orientation.norm()
+        error.position,
+        error.orientation
     );
 }
 

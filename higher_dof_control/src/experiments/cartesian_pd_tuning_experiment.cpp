@@ -493,8 +493,8 @@ void CartesianPdTuningExperiment::onControlStep(
         unavailableJointValues(joint_state.position.size()),
         std::numeric_limits<double>::quiet_NaN(),
         std::numeric_limits<double>::quiet_NaN(),
-        error.position.norm(),
-        error.orientation.norm()
+        error.position,
+        error.orientation
     );
     log_step_pending_ = true;
 }

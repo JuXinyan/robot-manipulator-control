@@ -207,8 +207,8 @@ void ExperimentLog::beginControlStep(
     const Eigen::VectorXd& commanded_joint_acceleration,
     const double solver_time_us,
     const double solver_status,
-    const double position_error_norm,
-    const double orientation_error_norm
+    const Eigen::Vector3d& position_error,
+    const Eigen::Vector3d& orientation_error
 )
 {
     if (pending_sample_.has_value()) {
@@ -238,9 +238,9 @@ void ExperimentLog::beginControlStep(
     pending_sample_ = std::move(sample);
 
     summary_.position_error_squared_sum +=
-        position_error_norm * position_error_norm;
+        position_error.array().square().matrix();
     summary_.orientation_error_squared_sum +=
-        orientation_error_norm * orientation_error_norm;
+        orientation_error.array().square().matrix();
 
     const Eigen::VectorXd lower_margin =
         joint_state.position - joint_limits_.position.lower;
@@ -398,20 +398,44 @@ void ExperimentLog::writeSummary() const
     output << std::setprecision(17);
 
     const double sample_count = static_cast<double>(summary_.sample_count);
-    const double position_rmse = summary_.sample_count > 0
-        ? std::sqrt(summary_.position_error_squared_sum / sample_count)
-        : std::numeric_limits<double>::quiet_NaN();
-    const double orientation_rmse = summary_.sample_count > 0
-        ? std::sqrt(summary_.orientation_error_squared_sum / sample_count)
-        : std::numeric_limits<double>::quiet_NaN();
+    const double invalid_value =
+        std::numeric_limits<double>::quiet_NaN();
+    Eigen::Vector3d position_rmse_xyz =
+        Eigen::Vector3d::Constant(invalid_value);
+    Eigen::Vector3d orientation_rmse_xyz =
+        Eigen::Vector3d::Constant(invalid_value);
+    if (summary_.sample_count > 0) {
+        position_rmse_xyz =
+            (summary_.position_error_squared_sum / sample_count)
+                .cwiseSqrt();
+        orientation_rmse_xyz =
+            (summary_.orientation_error_squared_sum / sample_count)
+                .cwiseSqrt();
+    }
+    const double position_rmse_norm = summary_.sample_count > 0
+        ? std::sqrt(
+            summary_.position_error_squared_sum.sum() / sample_count
+        )
+        : invalid_value;
+    const double orientation_rmse_norm = summary_.sample_count > 0
+        ? std::sqrt(
+            summary_.orientation_error_squared_sum.sum() / sample_count
+        )
+        : invalid_value;
+    const Eigen::Vector3d position_rmse_xyz_mm =
+        position_rmse_xyz * 1000.0;
     const double solver_time_mean = summary_.solver_sample_count > 0
         ? summary_.solver_time_sum_us
             / static_cast<double>(summary_.solver_sample_count)
         : std::numeric_limits<double>::quiet_NaN();
 
     output << "sample_count=" << summary_.sample_count << '\n'
-           << "position_rmse_m=" << position_rmse << '\n'
-           << "orientation_rmse_rad=" << orientation_rmse << '\n'
+           << "position_rmse_norm_m=" << position_rmse_norm << '\n'
+           << "position_rmse_xyz_m="
+           << metadataValue(position_rmse_xyz) << '\n'
+           << "orientation_rmse_norm_rad=" << orientation_rmse_norm << '\n'
+           << "orientation_rmse_xyz_rad="
+           << metadataValue(orientation_rmse_xyz) << '\n'
            << "minimum_joint_limit_margin_rad="
            << metadataValue(summary_.minimum_joint_limit_margin) << '\n'
            << "peak_commanded_acceleration_utilization="
@@ -437,10 +461,15 @@ void ExperimentLog::writeSummary() const
            << "solver_time_max_us=" << summary_.solver_time_max_us << '\n';
 
     std::cout << "Experiment summary: " << summary_path << '\n'
-              << "  samples=" << summary_.sample_count
-              << ", position RMSE=" << position_rmse * 1000.0 << " mm"
-              << ", orientation RMSE=" << orientation_rmse << " rad"
-              << '\n';
+              << "  samples = " << summary_.sample_count << '\n'
+              << "  position_rmse_norm = "
+              << position_rmse_norm * 1000.0 << " mm\n"
+              << "  position_rmse_xyz = "
+              << metadataValue(position_rmse_xyz_mm) << " mm\n"
+              << "  orientation_rmse_norm = "
+              << orientation_rmse_norm << " rad\n"
+              << "  orientation_rmse_xyz = "
+              << metadataValue(orientation_rmse_xyz) << " rad\n";
 }
 
 Eigen::VectorXd unavailableJointValues(

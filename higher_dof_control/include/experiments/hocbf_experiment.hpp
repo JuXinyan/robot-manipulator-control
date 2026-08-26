@@ -4,7 +4,7 @@
 #include <optional>
 #include <variant>
 
-#include "controllers/hocbf.hpp"
+#include "constraints/hocbf_constraint.hpp"
 #include "controllers/inverse_dynamics_qp_controller.hpp"
 #include "experiments/experiment_support.hpp"
 #include "experiments/qp_experiment.hpp"
@@ -27,10 +27,10 @@ using HocbfTrajectory = std::variant<
 >;
 
 struct HocbfExperimentConfig : QpExperimentConfig {
-    controllers::HocbfParameters hocbf;
+    constraints::HocbfParameters hocbf;
     HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::Ellipse;
     double linear_cycle_period = 5.0;
-    Eigen::Vector3d linear_displacement = Eigen::Vector3d(0.0, 0.05, 0.0);
+    Eigen::Vector3d linear_displacement = Eigen::Vector3d(-0.07, 0.4, -0.12);
     std::array<double, fr3::Fr3Mujoco::kDof> link_capsule_radii = {
         0.09, 0.09, 0.08, 0.08, 0.075, 0.07, 0.06
     };
@@ -44,12 +44,12 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     double broad_phase_threshold = 0.4;
     double activation_threshold = 0.2;
 
-    // double position_task_weight = 1.3;
-    // double orientation_task_weight = 1.2;
-    // double joint_acceleration_weight = 0.01;
+    double position_task_weight = 1.8;
+    double orientation_task_weight = 1.2;
+    double joint_acceleration_weight = 0.01;
 
-    // double centering_gain = 10.0;
-    // double nullspace_damping = 0.1;
+    double centering_gain = 8.0;
+    double nullspace_damping = 0.1;
 };
 
 class HocbfExperiment final

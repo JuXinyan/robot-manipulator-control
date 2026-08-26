@@ -23,8 +23,8 @@ add_library(robot_control_core
     src/tasks/cartesian_task.cpp
     src/trajectory/cartesian_trajectory.cpp
     src/controllers/cartesian_controller.cpp
-    src/controllers/joint_acceleration_bounds.cpp
-    src/controllers/hocbf.cpp
+    src/constraints/joint_acceleration_bounds.cpp
+    src/constraints/hocbf_constraint.cpp
     src/controllers/inverse_dynamics_qp_controller.cpp
     src/kinematics/nullspace.cpp
     src/diagnostics/jacobian_diagnostics.cpp

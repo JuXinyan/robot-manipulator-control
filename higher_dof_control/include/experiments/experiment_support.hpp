@@ -72,8 +72,8 @@ public:
         const Eigen::VectorXd& commanded_joint_acceleration,
         double solver_time_us,
         double solver_status,
-        double position_error_norm,
-        double orientation_error_norm
+        const Eigen::Vector3d& position_error,
+        const Eigen::Vector3d& orientation_error
     );
 
     void completePhysicsStep(
@@ -88,8 +88,8 @@ private:
         explicit Summary(Eigen::Index joint_count);
 
         std::size_t sample_count = 0;
-        double position_error_squared_sum = 0.0;
-        double orientation_error_squared_sum = 0.0;
+        Eigen::Vector3d position_error_squared_sum = Eigen::Vector3d::Zero();
+        Eigen::Vector3d orientation_error_squared_sum = Eigen::Vector3d::Zero();
         Eigen::VectorXd minimum_joint_limit_margin;
         Eigen::VectorXd peak_commanded_acceleration_utilization;
         Eigen::VectorXd peak_actual_acceleration_utilization;

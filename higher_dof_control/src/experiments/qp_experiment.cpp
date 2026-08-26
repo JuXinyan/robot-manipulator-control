@@ -120,8 +120,8 @@ void QpExperiment::onControlStep(double simulation_time)
         latest_control_result_.joint_acceleration,
         latest_control_result_.solve_time_us,
         latest_control_result_.solver_succeeded ? 1.0 : 0.0,
-        error.position.norm(),
-        error.orientation.norm()
+        error.position,
+        error.orientation
     );
 }
 

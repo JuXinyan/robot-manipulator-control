@@ -174,6 +174,7 @@ cmake --build build
 ./build/fr3_control
 ./build/fr3_redundancy_demo
 ./build/fr3_qp_demo
+./build/fr3_hocbf_demo
 ```
 
 ### 2.1 Overview and Setup

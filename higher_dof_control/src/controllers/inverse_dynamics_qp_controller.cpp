@@ -6,7 +6,7 @@
 
 #include <Eigen/Dense>
 
-#include "controllers/joint_acceleration_bounds.hpp"
+#include "constraints/joint_acceleration_bounds.hpp"
 #include "math/osqp_solver.hpp"
 #include "objectives/joint_objectives.hpp"
 #include "robot/joint_limits.hpp"
@@ -340,13 +340,13 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
             - joint_acceleration_weight * preferred_joint_acceleration;
 
     // 3. Joint acceleration bounds
-    const JointAccelerationBounds acceleration_bounds =
-        buildJointAccelerationBounds(
+    const constraints::JointAccelerationBounds acceleration_bounds =
+        constraints::buildJointAccelerationBounds(
             joint_state,
             joint_limits_,
             control_timestep
         );
-    throwIfJointAccelerationBoundsInfeasible(
+    constraints::throwIfJointAccelerationBoundsInfeasible(
         acceleration_bounds,
         joint_state,
         joint_limits_,

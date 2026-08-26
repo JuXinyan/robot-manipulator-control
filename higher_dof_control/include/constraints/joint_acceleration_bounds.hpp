@@ -3,7 +3,7 @@
 #include "robot/joint_limits.hpp"
 #include "robot/robot_state.hpp"
 
-namespace controllers {
+namespace constraints {
 
 struct JointAccelerationBounds {
     robot::JointBounds position_based;
@@ -29,4 +29,4 @@ void throwIfJointAccelerationBoundsInfeasible(
     double control_timestep
 );
 
-}  // namespace controllers
+}  // namespace constraints

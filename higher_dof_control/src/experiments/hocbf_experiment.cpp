@@ -299,7 +299,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 joint_state.velocity
             );
 
-        controllers::HocbfInput hocbf_input;
+        constraints::HocbfInput hocbf_input;
         hocbf_input.collision_point_position = point_kinematics.position;
         hocbf_input.collision_point_jacobian =
             point_kinematics.position_jacobian;
@@ -311,7 +311,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
         hocbf_input.obstacle_radius = obstacle_capsule.radius;
 
         active_constraints.push_back(
-            controllers::buildHocbfConstraint(
+            constraints::buildHocbfConstraint(
                 hocbf_input,
                 config_.hocbf
             )
@@ -326,9 +326,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
         static_cast<Eigen::Index>(fr3::Fr3Mujoco::kDof)
     );
     hocbf_constraints.upper_bounds.resize(active_constraint_count);
-    for (Eigen::Index index = 0;
-         index < active_constraint_count;
-         ++index) {
+    for (Eigen::Index index = 0; index < active_constraint_count; ++index) {
         hocbf_constraints.coefficients.row(index) =
             active_constraints[static_cast<std::size_t>(index)].coefficients;
         hocbf_constraints.upper_bounds(index) =
@@ -361,8 +359,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         latest_control_result_.joint_acceleration,
         latest_control_result_.solve_time_us,
         latest_control_result_.solver_succeeded ? 1.0 : 0.0,
-        error.position.norm(),
-        error.orientation.norm()
+        error.position,
+        error.orientation
     );
 }
 

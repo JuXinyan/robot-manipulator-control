@@ -1,11 +1,11 @@
-#include "controllers/hocbf.hpp"
+#include "constraints/hocbf_constraint.hpp"
 
 #include <cmath>
 #include <stdexcept>
 
-namespace controllers {
+namespace constraints {
 
-JointAccelerationLinearConstraint buildHocbfConstraint(
+controllers::JointAccelerationLinearConstraint buildHocbfConstraint(
     const HocbfInput& input,
     const HocbfParameters& parameters
 ) {
@@ -67,7 +67,7 @@ JointAccelerationLinearConstraint buildHocbfConstraint(
         collision_point_velocity
     );
 
-    JointAccelerationLinearConstraint constraint;
+    controllers::JointAccelerationLinearConstraint constraint;
     constraint.coefficients = -2.0 * relative_position.transpose()
         * input.collision_point_jacobian;
     constraint.upper_bound =
@@ -90,4 +90,4 @@ JointAccelerationLinearConstraint buildHocbfConstraint(
     return constraint;
 }
 
-}  // namespace controllers
+}  // namespace constraints

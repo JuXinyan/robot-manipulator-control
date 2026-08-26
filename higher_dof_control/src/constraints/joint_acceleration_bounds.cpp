@@ -1,4 +1,4 @@
-#include "controllers/joint_acceleration_bounds.hpp"
+#include "constraints/joint_acceleration_bounds.hpp"
 
 #include <cmath>
 #include <iomanip>
@@ -63,7 +63,7 @@ void validateInput(
 
 }  // namespace
 
-namespace controllers {
+namespace constraints {
 
 bool JointAccelerationBounds::isFeasible() const
 {
@@ -214,4 +214,4 @@ void throwIfJointAccelerationBoundsInfeasible(
     );
 }
 
-}  // namespace controllers
+}  // namespace constraints
