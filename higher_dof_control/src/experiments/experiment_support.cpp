@@ -238,6 +238,12 @@ void ExperimentLog::beginControlStep(
     sample.solver_time_us = solver_time_us;
     sample.solver_status = solver_status;
     sample.control_step_time_us = profiling.control_step_time_us;
+    sample.scalar_clearance_derivative_time_us =
+        profiling.scalar_clearance_derivative_time_us;
+    sample.scalar_clearance_gradient_nonconvergence_count =
+        profiling.scalar_clearance_gradient_nonconvergence_count;
+    sample.scalar_clearance_drift_nonconvergence_count =
+        profiling.scalar_clearance_drift_nonconvergence_count;
     sample.evaluate_link_point_kinematics_time_us =
         profiling.evaluate_link_point_kinematics_time_us;
     sample.hocbf_constraint_construction_time_us =
@@ -264,6 +270,12 @@ void ExperimentLog::beginControlStep(
         hocbf_metrics.minimum_evaluated_clearance_m;
     sample.minimum_hocbf_h_m = hocbf_metrics.minimum_hocbf_h_m;
     sample.minimum_hocbf_psi1_m_s = hocbf_metrics.minimum_hocbf_psi1_m_s;
+    sample.minimum_hocbf_phi2_m_s2 = hocbf_metrics.minimum_hocbf_phi2_m_s2;
+    sample.critical_hocbf_link_index = hocbf_metrics.critical_hocbf_link_index;
+    sample.hocbf_h_m_by_link = hocbf_metrics.hocbf_h_m_by_link;
+    sample.hocbf_psi1_m_s_by_link = hocbf_metrics.hocbf_psi1_m_s_by_link;
+    sample.hocbf_phi2_commanded_m_s2_by_link =
+        hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link;
     sample.maximum_hocbf_constraint_violation_m_s2 =
         hocbf_metrics.maximum_constraint_violation_m_s2;
     pending_sample_ = std::move(sample);
@@ -341,6 +353,21 @@ void ExperimentLog::beginControlStep(
             maximum = std::max(maximum, value);
         }
     };
+    updateTiming(
+        sample.scalar_clearance_derivative_time_us,
+        summary_.scalar_clearance_derivative_time_sum_us,
+        summary_.scalar_clearance_derivative_time_max_us
+    );
+    updateTiming(
+        sample.scalar_clearance_gradient_nonconvergence_count,
+        summary_.scalar_clearance_gradient_nonconvergence_count_sum,
+        summary_.scalar_clearance_gradient_nonconvergence_count_max
+    );
+    updateTiming(
+        sample.scalar_clearance_drift_nonconvergence_count,
+        summary_.scalar_clearance_drift_nonconvergence_count_sum,
+        summary_.scalar_clearance_drift_nonconvergence_count_max
+    );
     updateTiming(
         sample.analytical_closest_parameter_extraction_time_us,
         summary_.analytical_closest_parameter_extraction_time_sum_us,
@@ -467,6 +494,18 @@ void ExperimentLog::completePhysicsStep(
     pending_sample_.reset();
 }
 
+void ExperimentLog::setActualHocbfPhi2(
+    const std::array<double, kHOCBFLinkCount>& phi2_actual_by_link
+)
+{
+    if (!pending_sample_.has_value()) {
+        throw std::logic_error(
+            "No control-step log sample is awaiting completion."
+        );
+    }
+    pending_sample_->hocbf_phi2_actual_m_s2_by_link = phi2_actual_by_link;
+}
+
 void ExperimentLog::finish()
 {
     if (finished_) {
@@ -506,6 +545,9 @@ void ExperimentLog::writeCsv() const
     }
     output << ",solver_time_us,solver_status"
            << ",control_step_time_us"
+           << ",scalar_clearance_derivative_time_us"
+           << ",scalar_clearance_gradient_nonconvergence_count"
+           << ",scalar_clearance_drift_nonconvergence_count"
            << ",evaluate_link_point_kinematics_time_us"
            << ",hocbf_constraint_construction_time_us"
            << ",analytical_closest_parameter_extraction_time_us"
@@ -521,7 +563,15 @@ void ExperimentLog::writeCsv() const
            << ",minimum_evaluated_clearance_m"
            << ",minimum_hocbf_h_m"
            << ",minimum_hocbf_psi1_m_s"
-           << ",maximum_hocbf_constraint_violation_m_s2\n";
+           << ",minimum_hocbf_phi2_m_s2"
+           << ",critical_hocbf_link_index";
+    for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
+        output << ",hocbf_h_link" << link + 1 << "_m"
+               << ",hocbf_psi1_link" << link + 1 << "_m_s"
+               << ",hocbf_phi2_commanded_link" << link + 1 << "_m_s2"
+               << ",hocbf_phi2_actual_link" << link + 1 << "_m_s2";
+    }
+    output << ",maximum_hocbf_constraint_violation_m_s2\n";
 
     for (const ControlStepLogSample& sample : samples_) {
         output << sample.time;
@@ -534,6 +584,9 @@ void ExperimentLog::writeCsv() const
         output << ',' << sample.solver_time_us
                << ',' << sample.solver_status
                << ',' << sample.control_step_time_us
+               << ',' << sample.scalar_clearance_derivative_time_us
+               << ',' << sample.scalar_clearance_gradient_nonconvergence_count
+               << ',' << sample.scalar_clearance_drift_nonconvergence_count
                << ',' << sample.evaluate_link_point_kinematics_time_us
                << ',' << sample.hocbf_constraint_construction_time_us
                << ',' << sample.analytical_closest_parameter_extraction_time_us
@@ -550,7 +603,15 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.minimum_evaluated_clearance_m
                << ',' << sample.minimum_hocbf_h_m
                << ',' << sample.minimum_hocbf_psi1_m_s
-               << ',' << sample.maximum_hocbf_constraint_violation_m_s2
+               << ',' << sample.minimum_hocbf_phi2_m_s2
+               << ',' << sample.critical_hocbf_link_index;
+        for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
+            output << ',' << sample.hocbf_h_m_by_link[link]
+                   << ',' << sample.hocbf_psi1_m_s_by_link[link]
+                   << ',' << sample.hocbf_phi2_commanded_m_s2_by_link[link]
+                   << ',' << sample.hocbf_phi2_actual_m_s2_by_link[link];
+        }
+        output << ',' << sample.maximum_hocbf_constraint_violation_m_s2
                << '\n';
     }
 }
@@ -634,6 +695,22 @@ void ExperimentLog::writeSummary() const
            << mean(summary_.control_step_time_sum_us) << '\n'
            << "control_step_time_max_us="
            << summary_.control_step_time_max_us << '\n'
+           << "scalar_clearance_derivative_time_mean_us="
+           << mean(summary_.scalar_clearance_derivative_time_sum_us) << '\n'
+           << "scalar_clearance_derivative_time_max_us="
+           << summary_.scalar_clearance_derivative_time_max_us << '\n'
+           << "scalar_clearance_gradient_nonconvergence_count_mean="
+           << mean(summary_.scalar_clearance_gradient_nonconvergence_count_sum)
+           << '\n'
+           << "scalar_clearance_gradient_nonconvergence_count_max="
+           << summary_.scalar_clearance_gradient_nonconvergence_count_max
+           << '\n'
+           << "scalar_clearance_drift_nonconvergence_count_mean="
+           << mean(summary_.scalar_clearance_drift_nonconvergence_count_sum)
+           << '\n'
+           << "scalar_clearance_drift_nonconvergence_count_max="
+           << summary_.scalar_clearance_drift_nonconvergence_count_max
+           << '\n'
            << "evaluate_link_point_kinematics_time_mean_us="
            << mean(summary_.evaluate_link_point_kinematics_time_sum_us) << '\n'
            << "evaluate_link_point_kinematics_time_max_us="
@@ -696,6 +773,15 @@ void ExperimentLog::writeSummary() const
               << "  samples = " << summary_.sample_count << '\n'
               << "  control_step_mean = "
               << mean(summary_.control_step_time_sum_us) << " us\n"
+              << "  scalar_clearance_derivative_mean = "
+              << mean(summary_.scalar_clearance_derivative_time_sum_us)
+              << " us\n"
+              << "  scalar_clearance_gradient_nonconvergences_mean = "
+              << mean(summary_.scalar_clearance_gradient_nonconvergence_count_sum)
+              << '\n'
+              << "  scalar_clearance_drift_nonconvergences_mean = "
+              << mean(summary_.scalar_clearance_drift_nonconvergence_count_sum)
+              << '\n'
               << "  evaluate_link_point_kinematics_mean = "
               << mean(summary_.evaluate_link_point_kinematics_time_sum_us)
               << " us\n"
@@ -809,7 +895,7 @@ ExperimentMetadata makeCommonExperimentMetadata(
 )
 {
     return {
-        {"format_version", "3"},
+        {"format_version", "5"},
         {"controller_name", controller_name},
         {"model_path", config.model_path.string()},
         {"control_period_s", metadataValue(control_timestep)},

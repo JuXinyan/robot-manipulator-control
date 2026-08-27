@@ -100,6 +100,16 @@ private:
 
     ControlStepProfiling latest_profiling_;
 
+    Eigen::Matrix<double, fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof>
+        latest_hocbf_coefficients_ = Eigen::MatrixXd::Zero(
+            fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof
+        );
+    Eigen::Matrix<double, fr3::Fr3Mujoco::kDof, 1>
+        latest_hocbf_upper_bounds_ = Eigen::Matrix<
+            double, fr3::Fr3Mujoco::kDof, 1
+        >::Zero();
+    std::array<bool, fr3::Fr3Mujoco::kDof> latest_hocbf_active_{};
+
     ExperimentLog log_;
 };
 

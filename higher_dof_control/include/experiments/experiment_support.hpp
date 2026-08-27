@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -21,6 +22,8 @@
 #include "tasks/cartesian_task.hpp"
 
 namespace experiments {
+
+constexpr std::size_t kHOCBFLinkCount = 7;
 
 enum class ExperimentLogMode {
     Analysis,
@@ -46,6 +49,13 @@ struct ExperimentConfig {
 };
 
 struct ControlStepLogSample {
+    ControlStepLogSample()
+    {
+        hocbf_h_m_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+        hocbf_psi1_m_s_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+        hocbf_phi2_commanded_m_s2_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+        hocbf_phi2_actual_m_s2_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+    }
     double time = 0.0;
     robot::JointState joint_state;
     Eigen::VectorXd actual_joint_acceleration;
@@ -55,6 +65,9 @@ struct ControlStepLogSample {
     double solver_time_us = 0.0;
     double solver_status = 0.0;
     double control_step_time_us = 0.0;
+    double scalar_clearance_derivative_time_us = 0.0;
+    double scalar_clearance_gradient_nonconvergence_count = 0.0;
+    double scalar_clearance_drift_nonconvergence_count = 0.0;
     double evaluate_link_point_kinematics_time_us = 0.0;
     double hocbf_constraint_construction_time_us = 0.0;
     double analytical_closest_parameter_extraction_time_us = 0.0;
@@ -74,12 +87,23 @@ struct ControlStepLogSample {
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_psi1_m_s =
         std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_phi2_m_s2 =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
+    std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
+    std::array<double, kHOCBFLinkCount> hocbf_phi2_commanded_m_s2_by_link;
+    std::array<double, kHOCBFLinkCount> hocbf_phi2_actual_m_s2_by_link;
     double maximum_hocbf_constraint_violation_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
 };
 
 struct ControlStepProfiling {
     double control_step_time_us = 0.0;
+    double scalar_clearance_derivative_time_us = 0.0;
+    double scalar_clearance_gradient_nonconvergence_count = 0.0;
+    double scalar_clearance_drift_nonconvergence_count = 0.0;
     double evaluate_link_point_kinematics_time_us = 0.0;
     double hocbf_constraint_construction_time_us = 0.0;
     double analytical_closest_parameter_extraction_time_us = 0.0;
@@ -96,12 +120,25 @@ struct ControlStepProfiling {
 };
 
 struct HocbfStepMetrics {
+    HocbfStepMetrics()
+    {
+        hocbf_h_m_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+        hocbf_psi1_m_s_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+        hocbf_phi2_commanded_m_s2_by_link.fill(std::numeric_limits<double>::quiet_NaN());
+    }
     double minimum_evaluated_clearance_m =
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_h_m =
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_psi1_m_s =
         std::numeric_limits<double>::quiet_NaN();
+    double minimum_hocbf_phi2_m_s2 =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
+    std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
+    std::array<double, kHOCBFLinkCount> hocbf_phi2_commanded_m_s2_by_link;
     double maximum_constraint_violation_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
 };
@@ -134,6 +171,10 @@ public:
         const Eigen::VectorXd& actual_actuator_torque
     );
 
+    void setActualHocbfPhi2(
+        const std::array<double, kHOCBFLinkCount>& phi2_actual_by_link
+    );
+
     void finish();
 
 private:
@@ -159,6 +200,12 @@ private:
         double solver_time_max_us = 0.0;
         double control_step_time_sum_us = 0.0;
         double control_step_time_max_us = 0.0;
+        double scalar_clearance_derivative_time_sum_us = 0.0;
+        double scalar_clearance_derivative_time_max_us = 0.0;
+        double scalar_clearance_gradient_nonconvergence_count_sum = 0.0;
+        double scalar_clearance_gradient_nonconvergence_count_max = 0.0;
+        double scalar_clearance_drift_nonconvergence_count_sum = 0.0;
+        double scalar_clearance_drift_nonconvergence_count_max = 0.0;
         double evaluate_link_point_kinematics_time_sum_us = 0.0;
         double evaluate_link_point_kinematics_time_max_us = 0.0;
         double hocbf_constraint_construction_time_sum_us = 0.0;

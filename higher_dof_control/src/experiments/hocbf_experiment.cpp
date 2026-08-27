@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <optional>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -401,17 +402,13 @@ void HocbfExperiment::onStart()
 void HocbfExperiment::onControlStep(double simulation_time)
 {
     const auto control_step_start = std::chrono::steady_clock::now();
-    double evaluate_link_point_kinematics_time_us = 0.0;
+    double scalar_clearance_derivative_time_us = 0.0;
     double hocbf_constraint_construction_time_us = 0.0;
-    double analytical_parameter_extraction_time_us = 0.0;
-    double analytical_feature_classification_time_us = 0.0;
-    double analytical_cached_endpoint_access_time_us = 0.0;
-    double analytical_interpolation_time_us = 0.0;
-    double analytical_derivative_checks_time_us = 0.0;
     std::size_t active_link_count = 0;
-    std::size_t numerical_link_point_slow_path_count = 0;
-    std::size_t numerical_link_point_fallback_count = 0;
+    std::size_t scalar_clearance_gradient_nonconvergence_count = 0;
+    std::size_t scalar_clearance_drift_nonconvergence_count = 0;
     HocbfStepMetrics hocbf_metrics;
+    latest_profiling_ = ControlStepProfiling{};
     const robot::JointState joint_state{robot_.q(), robot_.dq()};
 
     auto reference = sampleTrajectory(trajectory_, simulation_time);
@@ -439,6 +436,11 @@ void HocbfExperiment::onControlStep(double simulation_time)
     std::vector<controllers::JointAccelerationLinearConstraint>
         active_constraints;
     active_constraints.reserve(fr3::Fr3Mujoco::kDof);
+    std::vector<std::size_t> active_link_indices;
+    active_link_indices.reserve(fr3::Fr3Mujoco::kDof);
+    latest_hocbf_coefficients_.setZero();
+    latest_hocbf_upper_bounds_.setZero();
+    latest_hocbf_active_.fill(false);
 
     for (std::size_t link_index = 0;
          link_index < fr3::Fr3Mujoco::kDof;
@@ -471,12 +473,15 @@ void HocbfExperiment::onControlStep(double simulation_time)
             hocbf_metrics.minimum_evaluated_clearance_m =
                 closest_points.clearance;
         }
-        const double h = closest_points.clearance
+        double h = closest_points.clearance
             - config_.hocbf.safety_distance;
         if (!std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
             || h < hocbf_metrics.minimum_hocbf_h_m) {
             hocbf_metrics.minimum_hocbf_h_m = h;
+            hocbf_metrics.critical_hocbf_link_index =
+                static_cast<double>(link_index);
         }
+        hocbf_metrics.hocbf_h_m_by_link[link_index] = h;
         if (
             closest_points.clearance
             >= config_.activation_threshold
@@ -484,52 +489,60 @@ void HocbfExperiment::onControlStep(double simulation_time)
             continue;
         }
 
-        const auto point_kinematics_start =
+        const auto scalar_derivative_start =
             std::chrono::steady_clock::now();
-        const fr3::Fr3Mujoco::LinkPointKinematics point_kinematics =
-            robot_.evaluateLinkPointKinematics(
+        const fr3::Fr3Mujoco::LinkClearanceDerivatives derivatives =
+            robot_.evaluateLinkClearanceDerivatives(
                 link_index,
                 link_capsule.radius,
                 obstacle_geometry,
-                closest_points,
-                kinematics,
                 joint_state.position,
                 joint_state.velocity
             );
-        evaluate_link_point_kinematics_time_us +=
+        scalar_clearance_derivative_time_us +=
             std::chrono::duration<double, std::micro>(
-                std::chrono::steady_clock::now() - point_kinematics_start
+                std::chrono::steady_clock::now() - scalar_derivative_start
             ).count();
-        analytical_parameter_extraction_time_us +=
-            point_kinematics.timing.closest_parameter_extraction_time_us;
-        analytical_feature_classification_time_us +=
-            point_kinematics.timing.feature_classification_time_us;
-        analytical_cached_endpoint_access_time_us +=
-            point_kinematics.timing.cached_endpoint_kinematics_access_time_us;
-        analytical_interpolation_time_us +=
-            point_kinematics.timing.analytical_interpolation_time_us;
-        analytical_derivative_checks_time_us +=
-            point_kinematics.timing.derivative_perturbation_checks_time_us;
+        if (!derivatives.gradient_converged) {
+            ++scalar_clearance_gradient_nonconvergence_count;
+        }
+        if (!derivatives.directional_drift_converged) {
+            ++scalar_clearance_drift_nonconvergence_count;
+        }
+
+        // The active-link values use the same scalar clearance evaluation as
+        // the finite-difference derivatives.  This overwrites the broad
+        // phase witness value only for the active link.
+        const double active_clearance = derivatives.clearance;
+        h = active_clearance - config_.hocbf.safety_distance;
+        if (
+            !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m) ||
+            active_clearance < hocbf_metrics.minimum_evaluated_clearance_m
+        ) {
+            hocbf_metrics.minimum_evaluated_clearance_m = active_clearance;
+        }
+        if (!std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
+            || h < hocbf_metrics.minimum_hocbf_h_m) {
+            hocbf_metrics.minimum_hocbf_h_m = h;
+            hocbf_metrics.critical_hocbf_link_index =
+                static_cast<double>(link_index);
+        }
+        hocbf_metrics.hocbf_h_m_by_link[link_index] = h;
 
         const auto hocbf_constraint_start = std::chrono::steady_clock::now();
         constraints::HocbfInput hocbf_input;
-        hocbf_input.collision_point_jacobian =
-            point_kinematics.position_jacobian;
-        hocbf_input.jacobian_dot_times_velocity =
-            point_kinematics.jacobian_dot_times_velocity;
-        hocbf_input.joint_velocity = joint_state.velocity;
-        hocbf_input.normal = closest_points.normal;
-        hocbf_input.clearance = closest_points.clearance;
+        hocbf_input.h_gradient = derivatives.gradient;
+        hocbf_input.h = h;
+        hocbf_input.h_dot = derivatives.clearance_rate;
+        hocbf_input.second_order_drift = derivatives.directional_drift;
 
-        const Eigen::Vector3d collision_point_velocity =
-            hocbf_input.collision_point_jacobian * joint_state.velocity;
-        const double psi1 = closest_points.normal.dot(
-            collision_point_velocity
-        ) + config_.hocbf.k1 * h;
+        const double psi1 = derivatives.clearance_rate
+            + config_.hocbf.k1 * h;
         if (!std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
             || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s) {
             hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
         }
+        hocbf_metrics.hocbf_psi1_m_s_by_link[link_index] = psi1;
 
         active_constraints.push_back(
             constraints::buildHocbfConstraint(
@@ -537,20 +550,12 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 config_.hocbf
             )
         );
+        active_link_indices.push_back(link_index);
         hocbf_constraint_construction_time_us +=
             std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - hocbf_constraint_start
-            ).count();
+        ).count();
         ++active_link_count;
-        if (
-            point_kinematics.timing.derivative_perturbation_checks_time_us
-            > 0.0
-        ) {
-            ++numerical_link_point_slow_path_count;
-        }
-        if (point_kinematics.uses_generalized_derivative) {
-            ++numerical_link_point_fallback_count;
-        }
     }
 
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
@@ -566,6 +571,15 @@ void HocbfExperiment::onControlStep(double simulation_time)
             active_constraints[static_cast<std::size_t>(index)].coefficients;
         hocbf_constraints.upper_bounds(index) =
             active_constraints[static_cast<std::size_t>(index)].upper_bound;
+        const std::size_t link_index = active_link_indices[
+            static_cast<std::size_t>(index)
+        ];
+        latest_hocbf_coefficients_.row(
+            static_cast<Eigen::Index>(link_index)
+        ) = hocbf_constraints.coefficients.row(index);
+        latest_hocbf_upper_bounds_(static_cast<Eigen::Index>(link_index)) =
+            hocbf_constraints.upper_bounds(index);
+        latest_hocbf_active_[link_index] = true;
     }
 
     const std::optional<controllers::JointAccelerationLinearConstraints>
@@ -590,6 +604,21 @@ void HocbfExperiment::onControlStep(double simulation_time)
 
     if (active_constraint_count > 0
         && latest_control_result_.joint_acceleration.allFinite()) {
+        for (Eigen::Index index = 0; index < active_constraint_count; ++index) {
+            // The linear constraint is -gradient(q) qdd <= upper_bound,
+            // hence phi2 = gradient(q) qdd + upper_bound.
+            const double phi2 =
+                -hocbf_constraints.coefficients.row(index).dot(
+                    latest_control_result_.joint_acceleration
+                ) + hocbf_constraints.upper_bounds(index);
+            if (!std::isfinite(hocbf_metrics.minimum_hocbf_phi2_m_s2)
+                || phi2 < hocbf_metrics.minimum_hocbf_phi2_m_s2) {
+                hocbf_metrics.minimum_hocbf_phi2_m_s2 = phi2;
+            }
+            hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link[
+                active_link_indices[static_cast<std::size_t>(index)]
+            ] = phi2;
+        }
         hocbf_metrics.maximum_constraint_violation_m_s2 = std::max(
             0.0,
             (
@@ -606,30 +635,31 @@ void HocbfExperiment::onControlStep(double simulation_time)
         std::chrono::duration<double, std::micro>(
             std::chrono::steady_clock::now() - control_step_start
         ).count();
-    latest_profiling_.evaluate_link_point_kinematics_time_us =
-        evaluate_link_point_kinematics_time_us;
+    latest_profiling_.scalar_clearance_derivative_time_us =
+        scalar_clearance_derivative_time_us;
+    latest_profiling_.scalar_clearance_gradient_nonconvergence_count =
+        static_cast<double>(scalar_clearance_gradient_nonconvergence_count);
+    latest_profiling_.scalar_clearance_drift_nonconvergence_count =
+        static_cast<double>(scalar_clearance_drift_nonconvergence_count);
+    // The legacy point-kinematics path remains available to other callers,
+    // but is not part of this scalar-clearance HOCBF control step.
+    latest_profiling_.evaluate_link_point_kinematics_time_us = 0.0;
     latest_profiling_.hocbf_constraint_construction_time_us =
         hocbf_constraint_construction_time_us;
-    latest_profiling_.analytical_closest_parameter_extraction_time_us =
-        analytical_parameter_extraction_time_us;
-    latest_profiling_.analytical_feature_classification_time_us =
-        analytical_feature_classification_time_us;
+    latest_profiling_.analytical_closest_parameter_extraction_time_us = 0.0;
+    latest_profiling_.analytical_feature_classification_time_us = 0.0;
     latest_profiling_.analytical_cached_endpoint_kinematics_access_time_us =
-        analytical_cached_endpoint_access_time_us;
-    latest_profiling_.analytical_interpolation_time_us =
-        analytical_interpolation_time_us;
-    latest_profiling_.analytical_derivative_perturbation_checks_time_us =
-        analytical_derivative_checks_time_us;
+        0.0;
+    latest_profiling_.analytical_interpolation_time_us = 0.0;
+    latest_profiling_.analytical_derivative_perturbation_checks_time_us = 0.0;
     latest_profiling_.nominal_qp_solve_time_us =
         latest_control_result_.nominal_solve_time_us;
     latest_profiling_.fallback_qp_solve_time_us =
         latest_control_result_.fallback_solve_time_us;
     latest_profiling_.active_link_count =
         static_cast<double>(active_link_count);
-    latest_profiling_.numerical_link_point_slow_path_count =
-        static_cast<double>(numerical_link_point_slow_path_count);
-    latest_profiling_.numerical_link_point_fallback_count =
-        static_cast<double>(numerical_link_point_fallback_count);
+    latest_profiling_.numerical_link_point_slow_path_count = 0.0;
+    latest_profiling_.numerical_link_point_fallback_count = 0.0;
     latest_profiling_.fallback_activated =
         latest_control_result_.fallback_activated ? 1.0 : 0.0;
 
@@ -651,8 +681,27 @@ void HocbfExperiment::onControlStep(double simulation_time)
 
 void HocbfExperiment::onPhysicsStepCompleted(double)
 {
+    std::array<double, fr3::Fr3Mujoco::kDof> actual_phi2;
+    actual_phi2.fill(std::numeric_limits<double>::quiet_NaN());
+    const Eigen::VectorXd actual_joint_acceleration = robot_.ddq();
+    if (actual_joint_acceleration.allFinite()) {
+        for (std::size_t link_index = 0;
+             link_index < fr3::Fr3Mujoco::kDof;
+             ++link_index) {
+            if (latest_hocbf_active_[link_index]) {
+                actual_phi2[link_index] =
+                    -latest_hocbf_coefficients_.row(
+                        static_cast<Eigen::Index>(link_index)
+                    ).dot(actual_joint_acceleration)
+                    + latest_hocbf_upper_bounds_(
+                        static_cast<Eigen::Index>(link_index)
+                    );
+            }
+        }
+    }
+    log_.setActualHocbfPhi2(actual_phi2);
     log_.completePhysicsStep(
-        robot_.ddq(),
+        actual_joint_acceleration,
         robot_.actuatorTorque()
     );
 }

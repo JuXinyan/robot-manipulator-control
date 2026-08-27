@@ -55,6 +55,7 @@ HOCBF_RAW_COLUMNS = [
     "minimum_evaluated_clearance_m",
     "minimum_hocbf_h_m",
     "minimum_hocbf_psi1_m_s",
+    "minimum_hocbf_phi2_m_s2",
     "maximum_hocbf_constraint_violation_m_s2",
 ]
 JOINT_COLORS = plt.get_cmap("tab10").colors[:JOINT_COUNT]

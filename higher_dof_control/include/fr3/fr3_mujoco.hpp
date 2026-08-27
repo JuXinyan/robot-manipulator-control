@@ -55,6 +55,15 @@ public:
         bool uses_generalized_derivative = false;
         Timing timing;
     };
+    struct LinkClearanceDerivatives {
+        using ClearanceGradient = Eigen::Matrix<double, 1, kDof>;
+        double clearance = 0.0;
+        ClearanceGradient gradient = ClearanceGradient::Zero();
+        double clearance_rate = 0.0;
+        double directional_drift = 0.0;
+        bool gradient_converged = false;
+        bool directional_drift_converged = false;
+    };
 
     // Gets
     [[nodiscard]]
@@ -92,6 +101,13 @@ public:
         const JointVector& joint_vel
     ) const;
     LinkPointKinematics evaluateLinkPointKinematics(
+        std::size_t link_index,
+        double link_radius,
+        const math::collision::ObstacleGeometry& obstacle_geometry,
+        const JointVector& joint_pos,
+        const JointVector& joint_vel
+    ) const;
+    LinkClearanceDerivatives evaluateLinkClearanceDerivatives(
         std::size_t link_index,
         double link_radius,
         const math::collision::ObstacleGeometry& obstacle_geometry,

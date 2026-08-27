@@ -114,6 +114,7 @@ class HocbfAblationAnalysisTest(unittest.TestCase):
                 "minimum_evaluated_clearance_m": [0.1, 0.09],
                 "minimum_hocbf_h_m": [0.08, 0.07],
                 "minimum_hocbf_psi1_m_s": [0.2, 0.1],
+                "minimum_hocbf_phi2_m_s2": [0.3, 0.2],
                 "maximum_hocbf_constraint_violation_m_s2": [0.0, 0.0],
             }
         )

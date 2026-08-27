@@ -360,6 +360,179 @@ Fr3Mujoco::computeLinkCapsuleEndpoints(
     return endpoints;
 }
 
+Fr3Mujoco::LinkClearanceDerivatives
+Fr3Mujoco::evaluateLinkClearanceDerivatives(
+    const std::size_t link_index,
+    const double link_radius,
+    const math::collision::ObstacleGeometry& obstacle_geometry,
+    const JointVector& joint_pos,
+    const JointVector& joint_vel
+) const
+{
+    if (link_index >= kDof) {
+        throw std::out_of_range("FR3 link index is out of range.");
+    }
+    if (
+        joint_pos.size() != static_cast<Eigen::Index>(kDof) ||
+        !joint_pos.allFinite()
+    ) {
+        throw std::invalid_argument(
+            "FR3 joint position must contain 7 finite elements."
+        );
+    }
+    if (
+        joint_vel.size() != static_cast<Eigen::Index>(kDof) ||
+        !joint_vel.allFinite()
+    ) {
+        throw std::invalid_argument(
+            "FR3 joint velocity must contain 7 finite elements."
+        );
+    }
+    if (!std::isfinite(link_radius) || link_radius < 0.0) {
+        throw std::invalid_argument(
+            "FR3 link capsule radius must be finite and non-negative."
+        );
+    }
+    math::collision::validateObstacleGeometry(obstacle_geometry);
+
+    // This is deliberately the only geometry path used for every finite
+    // difference sample.  In particular, no closest-point witness,
+    // segment parameter, or feature classification is reused between
+    // samples: each perturbed configuration gets a fresh narrow-phase
+    // evaluation of the scalar capsule clearance.
+    const auto scalar_clearance = [this, link_index, link_radius,
+                                   &obstacle_geometry](
+        const JointVector& evaluated_position
+    ) {
+        const LinkCapsuleEndpoints endpoints = computeLinkCapsuleEndpoints(
+            link_index,
+            evaluated_position
+        );
+        const math::collision::Capsule link_capsule{
+            endpoints.first,
+            endpoints.second,
+            link_radius
+        };
+        math::collision::validateCapsule(link_capsule);
+        const math::collision::ClosestPoints closest_points =
+            math::collision::closestPoints(link_capsule, obstacle_geometry);
+        if (!std::isfinite(closest_points.clearance)) {
+            throw std::runtime_error(
+                "Scalar link clearance evaluation produced a non-finite value."
+            );
+        }
+        return closest_points.clearance;
+    };
+
+    constexpr double coarse_gradient_step = 1e-5;
+    constexpr double fine_gradient_step = 5e-6;
+    constexpr double coarse_directional_perturbation = 1e-4;
+    constexpr double fine_directional_perturbation = 5e-5;
+    constexpr double gradient_absolute_tolerance = 5e-6;
+    constexpr double gradient_relative_tolerance = 1e-2;
+    constexpr double drift_absolute_tolerance = 1e-3;
+    constexpr double drift_relative_tolerance = 2e-2;
+
+    const double clearance = scalar_clearance(joint_pos);
+    using ClearanceGradient = LinkClearanceDerivatives::ClearanceGradient;
+    ClearanceGradient coarse_gradient = ClearanceGradient::Zero();
+    ClearanceGradient fine_gradient = ClearanceGradient::Zero();
+    for (std::size_t joint_index = 0; joint_index < kDof; ++joint_index) {
+        JointVector coarse_plus = joint_pos;
+        JointVector coarse_minus = joint_pos;
+        const Eigen::Index index = static_cast<Eigen::Index>(joint_index);
+        coarse_plus(index) += coarse_gradient_step;
+        coarse_minus(index) -= coarse_gradient_step;
+        coarse_gradient(index) = (
+            scalar_clearance(coarse_plus) - scalar_clearance(coarse_minus)
+        ) / (2.0 * coarse_gradient_step);
+
+        JointVector fine_plus = joint_pos;
+        JointVector fine_minus = joint_pos;
+        fine_plus(index) += fine_gradient_step;
+        fine_minus(index) -= fine_gradient_step;
+        fine_gradient(index) = (
+            scalar_clearance(fine_plus) - scalar_clearance(fine_minus)
+        ) / (2.0 * fine_gradient_step);
+    }
+
+    const auto gradient_converged = [
+        gradient_absolute_tolerance,
+        gradient_relative_tolerance
+    ](
+        const ClearanceGradient& coarse,
+        const ClearanceGradient& fine
+    ) {
+        if (!coarse.allFinite() || !fine.allFinite()) {
+            return false;
+        }
+        const auto difference = (coarse - fine).cwiseAbs();
+        const auto scale = coarse.cwiseAbs().cwiseMax(fine.cwiseAbs());
+        return (
+            difference.array()
+            <= gradient_absolute_tolerance
+                + gradient_relative_tolerance * scale.array()
+        ).all();
+    };
+    const auto drift_converged = [
+        drift_absolute_tolerance,
+        drift_relative_tolerance
+    ](
+        const double coarse,
+        const double fine
+    ) {
+        if (!std::isfinite(coarse) || !std::isfinite(fine)) {
+            return false;
+        }
+        const double scale = std::max(std::abs(coarse), std::abs(fine));
+        return std::abs(fine - coarse)
+            <= drift_absolute_tolerance + drift_relative_tolerance * scale;
+    };
+
+    LinkClearanceDerivatives result;
+    result.clearance = clearance;
+    result.gradient = fine_gradient;
+    result.gradient_converged = gradient_converged(
+        coarse_gradient,
+        fine_gradient
+    );
+    result.clearance_rate = (result.gradient * joint_vel)(0, 0);
+    result.directional_drift_converged = true;
+
+    const double velocity_infinity_norm = joint_vel.cwiseAbs().maxCoeff();
+    if (velocity_infinity_norm > 1e-10) {
+        const auto directional_second_difference = [
+            &scalar_clearance,
+            &joint_pos,
+            &joint_vel,
+            clearance,
+            velocity_infinity_norm
+        ](const double max_joint_perturbation) {
+            const double time_step =
+                max_joint_perturbation / velocity_infinity_norm;
+            const JointVector perturbation = time_step * joint_vel;
+            return (
+                scalar_clearance(joint_pos + perturbation)
+                - 2.0 * clearance
+                + scalar_clearance(joint_pos - perturbation)
+            ) / (time_step * time_step);
+        };
+        const double coarse_drift = directional_second_difference(
+            coarse_directional_perturbation
+        );
+        const double fine_drift = directional_second_difference(
+            fine_directional_perturbation
+        );
+        result.directional_drift = fine_drift;
+        result.directional_drift_converged = drift_converged(
+            coarse_drift,
+            fine_drift
+        );
+    }
+
+    return result;
+}
+
 // Get mass matrix
 Eigen::MatrixXd Fr3Mujoco::massMatrix() const
 {
