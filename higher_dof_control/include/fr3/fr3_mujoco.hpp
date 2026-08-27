@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <optional>
+#include <vector>
 
 #include "fr3/fr3_types.hpp"
 #include "math/collision_geometry.hpp"
@@ -15,6 +16,7 @@ namespace fr3{
 class Fr3Mujoco{
 public:
     static constexpr std::size_t kDof = 7;
+    static constexpr double kCollisionSphereMaximumSpacing = 0.08;
 
     Fr3Mujoco(const mjModel* model, mjData* data);
 
@@ -64,6 +66,24 @@ public:
         bool gradient_converged = false;
         bool directional_drift_converged = false;
     };
+    struct LinkCollisionSphere {
+        // Material point offset in the link body's local frame.  The
+        // normalized segment parameter is retained for interpolation against
+        // the cached capsule endpoint kinematics.
+        Eigen::Vector3d local_offset = Eigen::Vector3d::Zero();
+        double offset = 0.0;
+        double radius = 0.0;
+    };
+    using LinkCollisionSphereSet =
+        std::array<std::vector<LinkCollisionSphere>, kDof>;
+    struct LinkCollisionSphereKinematics {
+        LinkCollisionSphere sphere;
+        Eigen::Vector3d center = Eigen::Vector3d::Zero();
+        FixedPositionJacobian position_jacobian =
+            FixedPositionJacobian::Zero();
+        Eigen::Vector3d jacobian_dot_times_velocity =
+            Eigen::Vector3d::Zero();
+    };
 
     // Gets
     [[nodiscard]]
@@ -81,6 +101,10 @@ public:
     std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints(
         const JointVector& joint_pos
     ) const;
+    LinkCollisionSphereSet linkCollisionSpheres(
+        const std::array<double, kDof>& capsule_radii
+    ) const;
+    std::size_t collisionSphereCapacity() const;
     Eigen::MatrixXd massMatrix() const;
     double timeStep() const;
 
@@ -93,6 +117,12 @@ public:
     KinematicsResult evaluateKinematics(
         const JointVector& joint_pos,
         const JointVector& joint_vel
+    ) const;
+    std::vector<LinkCollisionSphereKinematics>
+    evaluateLinkCollisionSphereKinematics(
+        std::size_t link_index,
+        const std::vector<LinkCollisionSphere>& spheres,
+        const KinematicsResult& kinematics
     ) const;
     LinkPointKinematics evaluateLinkPointKinematics(
         std::size_t link_index,

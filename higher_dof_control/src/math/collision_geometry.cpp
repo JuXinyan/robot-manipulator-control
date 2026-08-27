@@ -743,4 +743,179 @@ ClosestPoints closestPoints(
     throw std::invalid_argument("Unsupported obstacle geometry type.");
 }
 
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Sphere& obstacle
+)
+{
+    assert(isSphereValid(robot));
+    assert(isSphereValid(obstacle));
+    return closestPoints(
+        Capsule{robot.center, robot.center, robot.radius},
+        obstacle
+    );
+}
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Capsule& obstacle
+)
+{
+    assert(isSphereValid(robot));
+    assert(isCapsuleValid(obstacle));
+    return closestPoints(
+        Capsule{robot.center, robot.center, robot.radius},
+        obstacle
+    );
+}
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Box& obstacle
+)
+{
+    assert(isSphereValid(robot));
+    assert(isBoxValid(obstacle));
+    return closestPoints(
+        Capsule{robot.center, robot.center, robot.radius},
+        obstacle
+    );
+}
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Plane& obstacle
+)
+{
+    assert(isSphereValid(robot));
+    assert(isPlaneValid(obstacle));
+    return closestPoints(
+        Capsule{robot.center, robot.center, robot.radius},
+        obstacle
+    );
+}
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const ObstacleGeometry& obstacle
+)
+{
+    assert(isSphereValid(robot));
+    assert(isObstacleGeometryValid(obstacle));
+    switch (obstacle.type) {
+        case GeometryType::Sphere:
+            return closestPoints(robot, obstacleSphere(obstacle));
+        case GeometryType::Capsule:
+            return closestPoints(robot, obstacleCapsule(obstacle));
+        case GeometryType::Box:
+            return closestPoints(robot, obstacleBox(obstacle));
+        case GeometryType::Plane:
+            return closestPoints(robot, obstaclePlane(obstacle));
+    }
+    throw std::invalid_argument("Unsupported obstacle geometry type.");
+}
+
+SphereDistanceDerivatives evaluateSphereDistanceDerivatives(
+    const Sphere& robot,
+    const ObstacleGeometry& obstacle
+)
+{
+    validateSphere(robot);
+    validateObstacleGeometry(obstacle);
+
+    SphereDistanceDerivatives result;
+    if (obstacle.type == GeometryType::Sphere) {
+        const Sphere obstacle_sphere = obstacleSphere(obstacle);
+        result.obstacle_point = obstacle_sphere.center;
+        result.residual = robot.center - obstacle_sphere.center;
+        result.squared_distance = result.residual.squaredNorm();
+        result.centerline_distance = std::sqrt(result.squared_distance);
+        result.obstacle_radius = obstacle_sphere.radius;
+        result.clearance = result.centerline_distance
+            - robot.radius
+            - result.obstacle_radius;
+        result.gradient_wrt_center = 2.0 * result.residual;
+        result.hessian_wrt_center = 2.0 * Eigen::Matrix3d::Identity();
+        result.uses_squared_distance = true;
+        return result;
+    }
+
+    if (obstacle.type == GeometryType::Capsule) {
+        const Capsule obstacle_capsule = obstacleCapsule(obstacle);
+        const Eigen::Vector3d direction =
+            obstacle_capsule.second_endpoint
+            - obstacle_capsule.first_endpoint;
+        const double direction_squared = direction.squaredNorm();
+        const double raw_parameter = direction_squared <= kSquaredLengthTolerance
+            ? 0.0
+            : (robot.center - obstacle_capsule.first_endpoint).dot(direction)
+                / direction_squared;
+        const double parameter = std::clamp(raw_parameter, 0.0, 1.0);
+        result.obstacle_point = obstacle_capsule.first_endpoint
+            + parameter * direction;
+        result.residual = robot.center - result.obstacle_point;
+        result.squared_distance = result.residual.squaredNorm();
+        result.centerline_distance = std::sqrt(result.squared_distance);
+        result.obstacle_radius = obstacle_capsule.radius;
+        result.clearance = result.centerline_distance
+            - robot.radius
+            - result.obstacle_radius;
+        result.gradient_wrt_center = 2.0 * result.residual;
+        if (
+            direction_squared > kSquaredLengthTolerance &&
+            parameter > 0.0 &&
+            parameter < 1.0
+        ) {
+            const Eigen::Vector3d axis = direction / std::sqrt(direction_squared);
+            result.hessian_wrt_center = 2.0 * (
+                Eigen::Matrix3d::Identity() - axis * axis.transpose()
+            );
+        } else {
+            result.hessian_wrt_center =
+                2.0 * Eigen::Matrix3d::Identity();
+        }
+        result.uses_squared_distance = true;
+        return result;
+    }
+
+    const ClosestPoints closest = closestPoints(robot, obstacle);
+    result.obstacle_point = closest.obstacle_point;
+    result.residual = robot.center - closest.obstacle_point;
+    result.clearance = closest.clearance;
+    result.gradient_wrt_center = closest.normal;
+    result.hessian_wrt_center = Eigen::Matrix3d::Zero();
+
+    if (obstacle.type == GeometryType::Box) {
+        const Box box = obstacleBox(obstacle);
+        const Eigen::Vector3d local_center =
+            box.orientation.transpose() * (robot.center - box.center);
+        const bool outside = (
+            (local_center.array().abs() > box.half_extents.array())
+        ).any();
+        if (outside) {
+            Eigen::Matrix3d local_hessian = Eigen::Matrix3d::Zero();
+            for (Eigen::Index axis = 0; axis < 3; ++axis) {
+                if (std::abs(local_center(axis)) > box.half_extents(axis)) {
+                    local_hessian(axis, axis) = 2.0;
+                }
+            }
+            result.squared_distance = result.residual.squaredNorm();
+            result.centerline_distance = std::sqrt(result.squared_distance);
+            result.gradient_wrt_center = 2.0 * result.residual;
+            result.hessian_wrt_center =
+                box.orientation * local_hessian * box.orientation.transpose();
+            result.uses_squared_distance = true;
+            return result;
+        }
+    }
+
+    // Box interiors and planes retain the signed clearance branch.  In
+    // particular, squaring a plane distance would make the opposite side
+    // appear safe and permit the sphere to pass through the wall.
+    result.squared_distance = 0.0;
+    result.centerline_distance = result.clearance + robot.radius;
+    result.uses_squared_distance = false;
+    return result;
+}
+
 }  // namespace math::collision

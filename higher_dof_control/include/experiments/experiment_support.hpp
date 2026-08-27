@@ -77,6 +77,8 @@ struct ControlStepLogSample {
     double analytical_derivative_perturbation_checks_time_us = 0.0;
     double nominal_qp_solve_time_us = 0.0;
     double fallback_qp_solve_time_us = 0.0;
+    double collision_sphere_hocbf_evaluation_time_us = 0.0;
+    double active_collision_sphere_count = 0.0;
     double active_link_count = 0.0;
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
@@ -90,6 +92,8 @@ struct ControlStepLogSample {
     double minimum_hocbf_phi2_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
@@ -113,6 +117,8 @@ struct ControlStepProfiling {
     double analytical_derivative_perturbation_checks_time_us = 0.0;
     double nominal_qp_solve_time_us = 0.0;
     double fallback_qp_solve_time_us = 0.0;
+    double collision_sphere_hocbf_evaluation_time_us = 0.0;
+    double active_collision_sphere_count = 0.0;
     double active_link_count = 0.0;
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
@@ -135,6 +141,8 @@ struct HocbfStepMetrics {
     double minimum_hocbf_phi2_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
@@ -226,6 +234,10 @@ private:
         double nominal_qp_solve_time_max_us = 0.0;
         double fallback_qp_solve_time_sum_us = 0.0;
         double fallback_qp_solve_time_max_us = 0.0;
+        double collision_sphere_hocbf_evaluation_time_sum_us = 0.0;
+        double collision_sphere_hocbf_evaluation_time_max_us = 0.0;
+        double active_collision_sphere_count_sum = 0.0;
+        double active_collision_sphere_count_max = 0.0;
         double active_link_count_sum = 0.0;
         double active_link_count_max = 0.0;
         double numerical_link_point_fallback_count_sum = 0.0;

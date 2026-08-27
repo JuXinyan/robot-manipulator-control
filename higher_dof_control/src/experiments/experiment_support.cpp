@@ -260,6 +260,10 @@ void ExperimentLog::beginControlStep(
         profiling.analytical_derivative_perturbation_checks_time_us;
     sample.nominal_qp_solve_time_us = profiling.nominal_qp_solve_time_us;
     sample.fallback_qp_solve_time_us = profiling.fallback_qp_solve_time_us;
+    sample.collision_sphere_hocbf_evaluation_time_us =
+        profiling.collision_sphere_hocbf_evaluation_time_us;
+    sample.active_collision_sphere_count =
+        profiling.active_collision_sphere_count;
     sample.active_link_count = profiling.active_link_count;
     sample.numerical_link_point_slow_path_count =
         profiling.numerical_link_point_slow_path_count;
@@ -272,6 +276,8 @@ void ExperimentLog::beginControlStep(
     sample.minimum_hocbf_psi1_m_s = hocbf_metrics.minimum_hocbf_psi1_m_s;
     sample.minimum_hocbf_phi2_m_s2 = hocbf_metrics.minimum_hocbf_phi2_m_s2;
     sample.critical_hocbf_link_index = hocbf_metrics.critical_hocbf_link_index;
+    sample.critical_hocbf_sphere_index =
+        hocbf_metrics.critical_hocbf_sphere_index;
     sample.hocbf_h_m_by_link = hocbf_metrics.hocbf_h_m_by_link;
     sample.hocbf_psi1_m_s_by_link = hocbf_metrics.hocbf_psi1_m_s_by_link;
     sample.hocbf_phi2_commanded_m_s2_by_link =
@@ -407,6 +413,22 @@ void ExperimentLog::beginControlStep(
         summary_.fallback_qp_solve_time_max_us = std::max(
             summary_.fallback_qp_solve_time_max_us,
             sample.fallback_qp_solve_time_us
+        );
+    }
+    if (std::isfinite(sample.active_collision_sphere_count)) {
+        summary_.active_collision_sphere_count_sum +=
+            sample.active_collision_sphere_count;
+        summary_.active_collision_sphere_count_max = std::max(
+            summary_.active_collision_sphere_count_max,
+            sample.active_collision_sphere_count
+        );
+    }
+    if (std::isfinite(sample.collision_sphere_hocbf_evaluation_time_us)) {
+        summary_.collision_sphere_hocbf_evaluation_time_sum_us +=
+            sample.collision_sphere_hocbf_evaluation_time_us;
+        summary_.collision_sphere_hocbf_evaluation_time_max_us = std::max(
+            summary_.collision_sphere_hocbf_evaluation_time_max_us,
+            sample.collision_sphere_hocbf_evaluation_time_us
         );
     }
     if (std::isfinite(sample.active_link_count)) {
@@ -557,14 +579,17 @@ void ExperimentLog::writeCsv() const
            << ",analytical_derivative_perturbation_checks_time_us"
            << ",nominal_qp_solve_time_us"
            << ",fallback_qp_solve_time_us"
-           << ",active_link_count,numerical_link_point_slow_path_count"
+           << ",collision_sphere_hocbf_evaluation_time_us"
+           << ",active_collision_sphere_count,active_link_count"
+           << ",numerical_link_point_slow_path_count"
            << ",numerical_link_point_fallback_count"
            << ",fallback_activated"
            << ",minimum_evaluated_clearance_m"
            << ",minimum_hocbf_h_m"
            << ",minimum_hocbf_psi1_m_s"
            << ",minimum_hocbf_phi2_m_s2"
-           << ",critical_hocbf_link_index";
+           << ",critical_hocbf_link_index"
+           << ",critical_hocbf_sphere_index";
     for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
         output << ",hocbf_h_link" << link + 1 << "_m"
                << ",hocbf_psi1_link" << link + 1 << "_m_s"
@@ -594,8 +619,10 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.analytical_cached_endpoint_kinematics_access_time_us
                << ',' << sample.analytical_interpolation_time_us
                << ',' << sample.analytical_derivative_perturbation_checks_time_us
-               << ',' << sample.nominal_qp_solve_time_us
+           << ',' << sample.nominal_qp_solve_time_us
                << ',' << sample.fallback_qp_solve_time_us
+               << ',' << sample.collision_sphere_hocbf_evaluation_time_us
+               << ',' << sample.active_collision_sphere_count
                << ',' << sample.active_link_count
                << ',' << sample.numerical_link_point_slow_path_count
                << ',' << sample.numerical_link_point_fallback_count
@@ -605,6 +632,7 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.minimum_hocbf_psi1_m_s
                << ',' << sample.minimum_hocbf_phi2_m_s2
                << ',' << sample.critical_hocbf_link_index;
+        output << ',' << sample.critical_hocbf_sphere_index;
         for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
             output << ',' << sample.hocbf_h_m_by_link[link]
                    << ',' << sample.hocbf_psi1_m_s_by_link[link]
@@ -758,6 +786,15 @@ void ExperimentLog::writeSummary() const
            << mean(summary_.fallback_qp_solve_time_sum_us) << '\n'
            << "fallback_qp_solve_time_max_us="
            << summary_.fallback_qp_solve_time_max_us << '\n'
+           << "collision_sphere_hocbf_evaluation_time_mean_us="
+           << mean(summary_.collision_sphere_hocbf_evaluation_time_sum_us)
+           << '\n'
+           << "collision_sphere_hocbf_evaluation_time_max_us="
+           << summary_.collision_sphere_hocbf_evaluation_time_max_us << '\n'
+           << "active_collision_sphere_count_mean="
+           << mean(summary_.active_collision_sphere_count_sum) << '\n'
+           << "active_collision_sphere_count_max="
+           << summary_.active_collision_sphere_count_max << '\n'
            << "active_link_count_mean="
            << mean(summary_.active_link_count_sum) << '\n'
            << "active_link_count_max="
@@ -810,6 +847,11 @@ void ExperimentLog::writeSummary() const
               << mean(summary_.nominal_qp_solve_time_sum_us) << " us\n"
               << "  fallback_qp_solve_mean = "
               << mean(summary_.fallback_qp_solve_time_sum_us) << " us\n"
+              << "  collision_sphere_hocbf_evaluation_mean = "
+              << mean(summary_.collision_sphere_hocbf_evaluation_time_sum_us)
+              << " us\n"
+              << "  active_collision_spheres_mean = "
+              << mean(summary_.active_collision_sphere_count_sum) << '\n'
               << "  active_links_mean = "
               << mean(summary_.active_link_count_sum) << '\n'
               << "  numerical_link_point_fallbacks_mean = "
@@ -895,7 +937,7 @@ ExperimentMetadata makeCommonExperimentMetadata(
 )
 {
     return {
-        {"format_version", "5"},
+        {"format_version", "6"},
         {"controller_name", controller_name},
         {"model_path", config.model_path.string()},
         {"control_period_s", metadataValue(control_timestep)},

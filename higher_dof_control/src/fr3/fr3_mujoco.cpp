@@ -74,6 +74,29 @@ Eigen::Quaterniond quaternionFromWxyz(
         quaternion_data[3]
     );
 }
+
+constexpr double kZeroLengthTolerance = 1e-12;
+
+std::size_t collisionSphereIntervalCount(const double segment_length)
+{
+    if (!std::isfinite(segment_length) || segment_length < 0.0) {
+        throw std::runtime_error(
+            "FR3 link capsule segment length must be finite and non-negative."
+        );
+    }
+    if (segment_length <= kZeroLengthTolerance) {
+        return 0;
+    }
+    return std::max<std::size_t>(
+        1,
+            static_cast<std::size_t>(
+            std::ceil(
+                segment_length
+                / fr3::Fr3Mujoco::kCollisionSphereMaximumSpacing
+            )
+        )
+    );
+}
 }
 
 namespace fr3{
@@ -327,6 +350,146 @@ Fr3Mujoco::linkCapsuleEndpoints(
             : end_effector_position;
     }
     return endpoints;
+}
+
+Fr3Mujoco::LinkCollisionSphereSet Fr3Mujoco::linkCollisionSpheres(
+    const std::array<double, kDof>& capsule_radii
+) const
+{
+    LinkCollisionSphereSet result;
+    for (std::size_t link_index = 0; link_index < kDof; ++link_index) {
+        const double capsule_radius = capsule_radii[link_index];
+        if (!std::isfinite(capsule_radius) || capsule_radius < 0.0) {
+            throw std::invalid_argument(
+                "FR3 capsule radii must be finite and non-negative."
+            );
+        }
+
+        const Eigen::Vector3d first = zero_config_.T_base_body[link_index]
+            .block<3, 1>(0, 3);
+        const Eigen::Vector3d second = link_index + 1 < kDof
+            ? zero_config_.T_base_body[link_index + 1].block<3, 1>(0, 3)
+            : zero_config_.M.block<3, 1>(0, 3);
+        const double segment_length = (second - first).norm();
+        const std::size_t interval_count =
+            collisionSphereIntervalCount(segment_length);
+
+        if (interval_count == 0) {
+            const Eigen::Vector4d homogeneous_point =
+                zero_config_.T_base_body[link_index].inverse()
+                * first.homogeneous();
+            result[link_index].push_back({
+                homogeneous_point.head<3>(),
+                0.0,
+                capsule_radius
+            });
+            continue;
+        }
+
+        const double spacing = segment_length
+            / static_cast<double>(interval_count);
+        // The midpoint of a segment interval is at most spacing/2 from its
+        // sphere center.  Pythagoras therefore gives the smallest uniform
+        // conservative radius that covers the capsule cross-section:
+        // sqrt(r_capsule^2 + (spacing/2)^2).
+        const double sphere_radius = std::sqrt(
+            capsule_radius * capsule_radius
+            + 0.25 * spacing * spacing
+        );
+        const Eigen::Matrix4d body_transform =
+            zero_config_.T_base_body[link_index];
+        const Eigen::Matrix4d body_inverse = body_transform.inverse();
+        result[link_index].reserve(interval_count + 1);
+        for (std::size_t interval = 0;
+             interval <= interval_count;
+             ++interval) {
+            const double offset = static_cast<double>(interval)
+                / static_cast<double>(interval_count);
+            const Eigen::Vector3d world_point = first
+                + offset * (second - first);
+            const Eigen::Vector4d homogeneous_point =
+                body_inverse * world_point.homogeneous();
+            result[link_index].push_back({
+                homogeneous_point.head<3>(),
+                offset,
+                sphere_radius
+            });
+        }
+    }
+    return result;
+}
+
+std::size_t Fr3Mujoco::collisionSphereCapacity() const
+{
+    std::size_t capacity = 0;
+    for (std::size_t link_index = 0; link_index < kDof; ++link_index) {
+        const Eigen::Vector3d first = zero_config_.T_base_body[link_index]
+            .block<3, 1>(0, 3);
+        const Eigen::Vector3d second = link_index + 1 < kDof
+            ? zero_config_.T_base_body[link_index + 1].block<3, 1>(0, 3)
+            : zero_config_.M.block<3, 1>(0, 3);
+        const std::size_t interval_count = collisionSphereIntervalCount(
+            (second - first).norm()
+        );
+        capacity += interval_count + 1;
+    }
+    return capacity;
+}
+
+std::vector<Fr3Mujoco::LinkCollisionSphereKinematics>
+Fr3Mujoco::evaluateLinkCollisionSphereKinematics(
+    const std::size_t link_index,
+    const std::vector<LinkCollisionSphere>& spheres,
+    const KinematicsResult& kinematics
+) const
+{
+    if (link_index >= kDof) {
+        throw std::out_of_range("FR3 link index is out of range.");
+    }
+
+    const LinkKinematics& link = kinematics.link_kinematics[link_index];
+    if (
+        !link.endpoints.first.allFinite() ||
+        !link.endpoints.second.allFinite() ||
+        !link.first_position_jacobian.allFinite() ||
+        !link.second_position_jacobian.allFinite() ||
+        !link.first_jacobian_dot_times_velocity.allFinite() ||
+        !link.second_jacobian_dot_times_velocity.allFinite()
+    ) {
+        throw std::invalid_argument(
+            "FR3 link sphere kinematics received non-finite endpoint data."
+        );
+    }
+
+    std::vector<LinkCollisionSphereKinematics> result;
+    result.reserve(spheres.size());
+    for (const LinkCollisionSphere& sphere : spheres) {
+        if (
+            !std::isfinite(sphere.offset) ||
+            sphere.offset < 0.0 ||
+            sphere.offset > 1.0 ||
+            !std::isfinite(sphere.radius) ||
+            sphere.radius < 0.0
+        ) {
+            throw std::invalid_argument(
+                "FR3 collision sphere offset must be in [0, 1] and radius non-negative."
+            );
+        }
+        LinkCollisionSphereKinematics sphere_kinematics;
+        sphere_kinematics.sphere = sphere;
+        sphere_kinematics.center =
+            (1.0 - sphere.offset) * link.endpoints.first
+            + sphere.offset * link.endpoints.second;
+        sphere_kinematics.position_jacobian =
+            (1.0 - sphere.offset) * link.first_position_jacobian
+            + sphere.offset * link.second_position_jacobian;
+        sphere_kinematics.jacobian_dot_times_velocity =
+            (1.0 - sphere.offset)
+                * link.first_jacobian_dot_times_velocity
+            + sphere.offset * link.second_jacobian_dot_times_velocity;
+        result.push_back(sphere_kinematics);
+    }
+    return result;
 }
 
 Fr3Mujoco::LinkCapsuleEndpoints

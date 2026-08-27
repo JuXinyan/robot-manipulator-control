@@ -1,8 +1,10 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <variant>
+#include <vector>
 
 #include "constraints/hocbf_constraint.hpp"
 #include "controllers/inverse_dynamics_qp_controller.hpp"
@@ -88,6 +90,8 @@ private:
 
     HocbfExperimentConfig config_;
 
+    fr3::Fr3Mujoco::LinkCollisionSphereSet collision_spheres_;
+
     controllers::InverseDynamicsQpController controller_;
 
     controllers::InverseDynamicsQpResult latest_control_result_;
@@ -100,15 +104,12 @@ private:
 
     ControlStepProfiling latest_profiling_;
 
-    Eigen::Matrix<double, fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof>
-        latest_hocbf_coefficients_ = Eigen::MatrixXd::Zero(
-            fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof
-        );
-    Eigen::Matrix<double, fr3::Fr3Mujoco::kDof, 1>
-        latest_hocbf_upper_bounds_ = Eigen::Matrix<
-            double, fr3::Fr3Mujoco::kDof, 1
-        >::Zero();
-    std::array<bool, fr3::Fr3Mujoco::kDof> latest_hocbf_active_{};
+    struct ActiveHocbfSphereConstraint {
+        std::size_t link_index = 0;
+        std::size_t sphere_index = 0;
+        controllers::JointAccelerationLinearConstraint constraint;
+    };
+    std::vector<ActiveHocbfSphereConstraint> latest_hocbf_constraints_;
 
     ExperimentLog log_;
 };

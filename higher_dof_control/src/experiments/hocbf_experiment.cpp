@@ -150,6 +150,90 @@ std::optional<TrajectoryOverlay> makeTrajectoryOverlay(
     return std::nullopt;
 }
 
+struct SphereHocbfEvaluation {
+    double clearance = std::numeric_limits<double>::quiet_NaN();
+    double h = std::numeric_limits<double>::quiet_NaN();
+    Eigen::Matrix<double, 1, fr3::Fr3Mujoco::kDof> h_gradient =
+        Eigen::Matrix<double, 1, fr3::Fr3Mujoco::kDof>::Zero();
+    double h_dot = std::numeric_limits<double>::quiet_NaN();
+    double second_order_drift = std::numeric_limits<double>::quiet_NaN();
+};
+
+SphereHocbfEvaluation evaluateSphereHocbf(
+    const fr3::Fr3Mujoco::LinkCollisionSphereKinematics& sphere,
+    const math::collision::ObstacleGeometry& obstacle_geometry,
+    const constraints::HocbfParameters& parameters,
+    const fr3::JointVector& joint_velocity
+)
+{
+    const math::collision::Sphere robot_sphere{
+        sphere.center,
+        sphere.sphere.radius
+    };
+    const math::collision::SphereDistanceDerivatives distance =
+        math::collision::evaluateSphereDistanceDerivatives(
+            robot_sphere,
+            obstacle_geometry
+        );
+    const Eigen::Vector3d center_velocity =
+        sphere.position_jacobian * joint_velocity;
+    const Eigen::Vector3d center_drift =
+        sphere.jacobian_dot_times_velocity;
+
+    SphereHocbfEvaluation result;
+    result.clearance = distance.clearance;
+    Eigen::Vector3d h_gradient_wrt_center =
+        distance.gradient_wrt_center;
+    if (distance.uses_squared_distance) {
+        const double margin = sphere.sphere.radius
+            + distance.obstacle_radius
+            + parameters.safety_distance;
+        if (!std::isfinite(margin) || margin < 0.0) {
+            throw std::runtime_error(
+                "Sphere HOCBF clearance margin is invalid."
+            );
+        }
+        if (margin <= 0.0) {
+            throw std::runtime_error(
+                "Sphere HOCBF squared-distance margin must be positive."
+            );
+        }
+        // Normalize the squared-distance barrier by 2*margin.  This is a
+        // positive scaling of h (and therefore leaves its safe set and QP
+        // feasible set unchanged) while keeping h, h_dot and the drift in
+        // the same metre-based units as the existing plane branch.
+        const double normalization = 2.0 * margin;
+        result.h = (
+            distance.squared_distance - margin * margin
+        ) / normalization;
+        h_gradient_wrt_center /= normalization;
+        result.h_dot = h_gradient_wrt_center.dot(center_velocity);
+        result.second_order_drift =
+            center_velocity.dot(
+                distance.hessian_wrt_center * center_velocity
+            ) / normalization
+            + h_gradient_wrt_center.dot(center_drift);
+    } else {
+        result.h = distance.clearance - parameters.safety_distance;
+        result.h_dot = h_gradient_wrt_center.dot(center_velocity);
+        result.second_order_drift = h_gradient_wrt_center.dot(center_drift);
+    }
+    result.h_gradient = h_gradient_wrt_center.transpose()
+        * sphere.position_jacobian;
+    if (
+        !std::isfinite(result.clearance) ||
+        !std::isfinite(result.h) ||
+        !result.h_gradient.allFinite() ||
+        !std::isfinite(result.h_dot) ||
+        !std::isfinite(result.second_order_drift)
+    ) {
+        throw std::runtime_error(
+            "Sphere HOCBF evaluation produced non-finite values."
+        );
+    }
+    return result;
+}
+
 trajectory::CartesianReference sampleTrajectory(
     const HocbfTrajectory& trajectory,
     const double simulation_time
@@ -233,6 +317,9 @@ HocbfExperiment::HocbfExperiment(
 )
     : robot_(robot),
       config_(std::move(config)),
+      collision_spheres_(robot_.linkCollisionSpheres(
+          config_.link_capsule_radii
+      )),
       controller_(
           config_.position_kp.asDiagonal().toDenseMatrix(),
           config_.position_kd.asDiagonal().toDenseMatrix(),
@@ -244,7 +331,7 @@ HocbfExperiment::HocbfExperiment(
           config_.centering_gain,
           config_.nullspace_damping,
           config_.enable_hocbf_constraints
-              ? static_cast<Eigen::Index>(fr3::Fr3Mujoco::kDof)
+              ? static_cast<Eigen::Index>(robot_.collisionSphereCapacity())
               : 0
       ),
       trajectory_(makeHocbfTrajectory(robot_, config_)),
@@ -402,11 +489,10 @@ void HocbfExperiment::onStart()
 void HocbfExperiment::onControlStep(double simulation_time)
 {
     const auto control_step_start = std::chrono::steady_clock::now();
-    double scalar_clearance_derivative_time_us = 0.0;
     double hocbf_constraint_construction_time_us = 0.0;
+    double collision_sphere_hocbf_evaluation_time_us = 0.0;
+    std::size_t active_collision_sphere_count = 0;
     std::size_t active_link_count = 0;
-    std::size_t scalar_clearance_gradient_nonconvergence_count = 0;
-    std::size_t scalar_clearance_drift_nonconvergence_count = 0;
     HocbfStepMetrics hocbf_metrics;
     latest_profiling_ = ControlStepProfiling{};
     const robot::JointState joint_state{robot_.q(), robot_.dq()};
@@ -433,14 +519,9 @@ void HocbfExperiment::onControlStep(double simulation_time)
     const math::collision::ObstacleGeometry obstacle_geometry =
         robot_.obstacleGeometry();
 
-    std::vector<controllers::JointAccelerationLinearConstraint>
-        active_constraints;
-    active_constraints.reserve(fr3::Fr3Mujoco::kDof);
-    std::vector<std::size_t> active_link_indices;
-    active_link_indices.reserve(fr3::Fr3Mujoco::kDof);
-    latest_hocbf_coefficients_.setZero();
-    latest_hocbf_upper_bounds_.setZero();
-    latest_hocbf_active_.fill(false);
+    latest_hocbf_constraints_.clear();
+    latest_hocbf_constraints_.reserve(robot_.collisionSphereCapacity());
+    std::array<bool, fr3::Fr3Mujoco::kDof> active_links{};
 
     for (std::size_t link_index = 0;
          link_index < fr3::Fr3Mujoco::kDof;
@@ -460,107 +541,116 @@ void HocbfExperiment::onControlStep(double simulation_time)
             continue;
         }
 
-        const math::collision::ClosestPoints closest_points =
-            math::collision::closestPoints(
-                link_capsule,
-                obstacle_geometry
-            );
-        if (
-            !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m) ||
-            closest_points.clearance
-                < hocbf_metrics.minimum_evaluated_clearance_m
-        ) {
-            hocbf_metrics.minimum_evaluated_clearance_m =
-                closest_points.clearance;
-        }
-        double h = closest_points.clearance
-            - config_.hocbf.safety_distance;
-        if (!std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
-            || h < hocbf_metrics.minimum_hocbf_h_m) {
-            hocbf_metrics.minimum_hocbf_h_m = h;
-            hocbf_metrics.critical_hocbf_link_index =
-                static_cast<double>(link_index);
-        }
-        hocbf_metrics.hocbf_h_m_by_link[link_index] = h;
-        if (
-            closest_points.clearance
-            >= config_.activation_threshold
-        ) {
-            continue;
-        }
-
-        const auto scalar_derivative_start =
-            std::chrono::steady_clock::now();
-        const fr3::Fr3Mujoco::LinkClearanceDerivatives derivatives =
-            robot_.evaluateLinkClearanceDerivatives(
+        const std::vector<fr3::Fr3Mujoco::LinkCollisionSphereKinematics>
+            sphere_kinematics = robot_.evaluateLinkCollisionSphereKinematics(
                 link_index,
-                link_capsule.radius,
+                collision_spheres_[link_index],
+                kinematics
+            );
+        for (std::size_t sphere_index = 0;
+             sphere_index < sphere_kinematics.size();
+             ++sphere_index) {
+            const auto sphere_evaluation_start =
+                std::chrono::steady_clock::now();
+            const auto& sphere = sphere_kinematics[sphere_index];
+            const SphereHocbfEvaluation evaluation = evaluateSphereHocbf(
+                sphere,
                 obstacle_geometry,
-                joint_state.position,
+                config_.hocbf,
                 joint_state.velocity
             );
-        scalar_clearance_derivative_time_us +=
-            std::chrono::duration<double, std::micro>(
-                std::chrono::steady_clock::now() - scalar_derivative_start
-            ).count();
-        if (!derivatives.gradient_converged) {
-            ++scalar_clearance_gradient_nonconvergence_count;
-        }
-        if (!derivatives.directional_drift_converged) {
-            ++scalar_clearance_drift_nonconvergence_count;
-        }
+            if (
+                !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m)
+                || evaluation.clearance
+                    < hocbf_metrics.minimum_evaluated_clearance_m
+            ) {
+                hocbf_metrics.minimum_evaluated_clearance_m =
+                    evaluation.clearance;
+            }
+            if (
+                !std::isfinite(
+                    hocbf_metrics.hocbf_h_m_by_link[link_index]
+                )
+                || evaluation.h
+                    < hocbf_metrics.hocbf_h_m_by_link[link_index]
+            ) {
+                hocbf_metrics.hocbf_h_m_by_link[link_index] = evaluation.h;
+            }
+            if (
+                !std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
+                || evaluation.h < hocbf_metrics.minimum_hocbf_h_m
+            ) {
+                hocbf_metrics.minimum_hocbf_h_m = evaluation.h;
+                hocbf_metrics.critical_hocbf_link_index =
+                    static_cast<double>(link_index);
+                hocbf_metrics.critical_hocbf_sphere_index =
+                    static_cast<double>(sphere_index);
+            }
+            if (evaluation.clearance >= config_.activation_threshold) {
+                collision_sphere_hocbf_evaluation_time_us +=
+                    std::chrono::duration<double, std::micro>(
+                        std::chrono::steady_clock::now()
+                        - sphere_evaluation_start
+                    ).count();
+                continue;
+            }
 
-        // The active-link values use the same scalar clearance evaluation as
-        // the finite-difference derivatives.  This overwrites the broad
-        // phase witness value only for the active link.
-        const double active_clearance = derivatives.clearance;
-        h = active_clearance - config_.hocbf.safety_distance;
-        if (
-            !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m) ||
-            active_clearance < hocbf_metrics.minimum_evaluated_clearance_m
-        ) {
-            hocbf_metrics.minimum_evaluated_clearance_m = active_clearance;
-        }
-        if (!std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
-            || h < hocbf_metrics.minimum_hocbf_h_m) {
-            hocbf_metrics.minimum_hocbf_h_m = h;
-            hocbf_metrics.critical_hocbf_link_index =
-                static_cast<double>(link_index);
-        }
-        hocbf_metrics.hocbf_h_m_by_link[link_index] = h;
+            active_links[link_index] = true;
+            ++active_collision_sphere_count;
+            const double psi1 = evaluation.h_dot
+                + config_.hocbf.k1 * evaluation.h;
+            if (
+                !std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
+                || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s
+            ) {
+                hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
+            }
+            if (
+                !std::isfinite(
+                    hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
+                )
+                || psi1 < hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
+            ) {
+                hocbf_metrics.hocbf_psi1_m_s_by_link[link_index] = psi1;
+            }
 
-        const auto hocbf_constraint_start = std::chrono::steady_clock::now();
-        constraints::HocbfInput hocbf_input;
-        hocbf_input.h_gradient = derivatives.gradient;
-        hocbf_input.h = h;
-        hocbf_input.h_dot = derivatives.clearance_rate;
-        hocbf_input.second_order_drift = derivatives.directional_drift;
-
-        const double psi1 = derivatives.clearance_rate
-            + config_.hocbf.k1 * h;
-        if (!std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
-            || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s) {
-            hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
+            const auto hocbf_constraint_start =
+                std::chrono::steady_clock::now();
+            constraints::HocbfInput hocbf_input;
+            hocbf_input.h_gradient = evaluation.h_gradient;
+            hocbf_input.h = evaluation.h;
+            hocbf_input.h_dot = evaluation.h_dot;
+            hocbf_input.second_order_drift = evaluation.second_order_drift;
+            latest_hocbf_constraints_.push_back({
+                link_index,
+                sphere_index,
+                constraints::buildHocbfConstraint(
+                    hocbf_input,
+                    config_.hocbf
+                )
+            });
+            hocbf_constraint_construction_time_us +=
+                std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now()
+                    - hocbf_constraint_start
+                ).count();
+            collision_sphere_hocbf_evaluation_time_us +=
+                std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now()
+                    - sphere_evaluation_start
+                ).count();
         }
-        hocbf_metrics.hocbf_psi1_m_s_by_link[link_index] = psi1;
+    }
 
-        active_constraints.push_back(
-            constraints::buildHocbfConstraint(
-                hocbf_input,
-                config_.hocbf
-            )
-        );
-        active_link_indices.push_back(link_index);
-        hocbf_constraint_construction_time_us +=
-            std::chrono::duration<double, std::micro>(
-                std::chrono::steady_clock::now() - hocbf_constraint_start
-        ).count();
-        ++active_link_count;
+    for (const bool active : active_links) {
+        if (active) {
+            ++active_link_count;
+        }
     }
 
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
     const Eigen::Index active_constraint_count =
-        static_cast<Eigen::Index>(active_constraints.size());
+        static_cast<Eigen::Index>(latest_hocbf_constraints_.size());
     hocbf_constraints.coefficients.resize(
         active_constraint_count,
         static_cast<Eigen::Index>(fr3::Fr3Mujoco::kDof)
@@ -568,18 +658,11 @@ void HocbfExperiment::onControlStep(double simulation_time)
     hocbf_constraints.upper_bounds.resize(active_constraint_count);
     for (Eigen::Index index = 0; index < active_constraint_count; ++index) {
         hocbf_constraints.coefficients.row(index) =
-            active_constraints[static_cast<std::size_t>(index)].coefficients;
+            latest_hocbf_constraints_[static_cast<std::size_t>(index)]
+                .constraint.coefficients;
         hocbf_constraints.upper_bounds(index) =
-            active_constraints[static_cast<std::size_t>(index)].upper_bound;
-        const std::size_t link_index = active_link_indices[
-            static_cast<std::size_t>(index)
-        ];
-        latest_hocbf_coefficients_.row(
-            static_cast<Eigen::Index>(link_index)
-        ) = hocbf_constraints.coefficients.row(index);
-        latest_hocbf_upper_bounds_(static_cast<Eigen::Index>(link_index)) =
-            hocbf_constraints.upper_bounds(index);
-        latest_hocbf_active_[link_index] = true;
+            latest_hocbf_constraints_[static_cast<std::size_t>(index)]
+                .constraint.upper_bound;
     }
 
     const std::optional<controllers::JointAccelerationLinearConstraints>
@@ -611,13 +694,26 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 -hocbf_constraints.coefficients.row(index).dot(
                     latest_control_result_.joint_acceleration
                 ) + hocbf_constraints.upper_bounds(index);
+            const std::size_t link_index = latest_hocbf_constraints_[
+                static_cast<std::size_t>(index)
+            ].link_index;
             if (!std::isfinite(hocbf_metrics.minimum_hocbf_phi2_m_s2)
                 || phi2 < hocbf_metrics.minimum_hocbf_phi2_m_s2) {
                 hocbf_metrics.minimum_hocbf_phi2_m_s2 = phi2;
             }
-            hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link[
-                active_link_indices[static_cast<std::size_t>(index)]
-            ] = phi2;
+            if (
+                !std::isfinite(
+                    hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link[
+                        link_index
+                    ]
+                )
+                || phi2 < hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link[
+                    link_index
+                ]
+            ) {
+                hocbf_metrics.hocbf_phi2_commanded_m_s2_by_link[link_index]
+                    = phi2;
+            }
         }
         hocbf_metrics.maximum_constraint_violation_m_s2 = std::max(
             0.0,
@@ -635,17 +731,18 @@ void HocbfExperiment::onControlStep(double simulation_time)
         std::chrono::duration<double, std::micro>(
             std::chrono::steady_clock::now() - control_step_start
         ).count();
-    latest_profiling_.scalar_clearance_derivative_time_us =
-        scalar_clearance_derivative_time_us;
-    latest_profiling_.scalar_clearance_gradient_nonconvergence_count =
-        static_cast<double>(scalar_clearance_gradient_nonconvergence_count);
-    latest_profiling_.scalar_clearance_drift_nonconvergence_count =
-        static_cast<double>(scalar_clearance_drift_nonconvergence_count);
+    // The capsule scalar finite-difference oracle remains available on
+    // Fr3Mujoco, but this runtime path uses analytic sphere derivatives.
+    latest_profiling_.scalar_clearance_derivative_time_us = 0.0;
+    latest_profiling_.scalar_clearance_gradient_nonconvergence_count = 0.0;
+    latest_profiling_.scalar_clearance_drift_nonconvergence_count = 0.0;
     // The legacy point-kinematics path remains available to other callers,
     // but is not part of this scalar-clearance HOCBF control step.
     latest_profiling_.evaluate_link_point_kinematics_time_us = 0.0;
     latest_profiling_.hocbf_constraint_construction_time_us =
         hocbf_constraint_construction_time_us;
+    latest_profiling_.collision_sphere_hocbf_evaluation_time_us =
+        collision_sphere_hocbf_evaluation_time_us;
     latest_profiling_.analytical_closest_parameter_extraction_time_us = 0.0;
     latest_profiling_.analytical_feature_classification_time_us = 0.0;
     latest_profiling_.analytical_cached_endpoint_kinematics_access_time_us =
@@ -656,6 +753,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         latest_control_result_.nominal_solve_time_us;
     latest_profiling_.fallback_qp_solve_time_us =
         latest_control_result_.fallback_solve_time_us;
+    latest_profiling_.active_collision_sphere_count =
+        static_cast<double>(active_collision_sphere_count);
     latest_profiling_.active_link_count =
         static_cast<double>(active_link_count);
     latest_profiling_.numerical_link_point_slow_path_count = 0.0;
@@ -685,17 +784,18 @@ void HocbfExperiment::onPhysicsStepCompleted(double)
     actual_phi2.fill(std::numeric_limits<double>::quiet_NaN());
     const Eigen::VectorXd actual_joint_acceleration = robot_.ddq();
     if (actual_joint_acceleration.allFinite()) {
-        for (std::size_t link_index = 0;
-             link_index < fr3::Fr3Mujoco::kDof;
-             ++link_index) {
-            if (latest_hocbf_active_[link_index]) {
-                actual_phi2[link_index] =
-                    -latest_hocbf_coefficients_.row(
-                        static_cast<Eigen::Index>(link_index)
-                    ).dot(actual_joint_acceleration)
-                    + latest_hocbf_upper_bounds_(
-                        static_cast<Eigen::Index>(link_index)
-                    );
+        for (const ActiveHocbfSphereConstraint& active_constraint :
+             latest_hocbf_constraints_) {
+            const double phi2 =
+                -active_constraint.constraint.coefficients.dot(
+                    actual_joint_acceleration
+                ) + active_constraint.constraint.upper_bound;
+            const std::size_t link_index = active_constraint.link_index;
+            if (
+                !std::isfinite(actual_phi2[link_index])
+                || phi2 < actual_phi2[link_index]
+            ) {
+                actual_phi2[link_index] = phi2;
             }
         }
     }

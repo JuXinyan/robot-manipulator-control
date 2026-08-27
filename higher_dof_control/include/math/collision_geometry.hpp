@@ -57,6 +57,24 @@ struct ClosestPoints {
     double robot_parameter = std::numeric_limits<double>::quiet_NaN();
 };
 
+// Differential information for the point-to-obstacle squared distance used
+// by the collision-sphere HOCBF.  For spherical/capsule obstacles,
+// squared_distance is the squared distance to the obstacle medial geometry
+// and hessian_wrt_center is its feature-local Hessian.  Box interiors and
+// planes deliberately use the signed-distance branch instead; squaring those
+// distances would make the unsafe side appear safe again.
+struct SphereDistanceDerivatives {
+    Eigen::Vector3d obstacle_point = Eigen::Vector3d::Zero();
+    Eigen::Vector3d residual = Eigen::Vector3d::Zero();
+    Eigen::Vector3d gradient_wrt_center = Eigen::Vector3d::Zero();
+    Eigen::Matrix3d hessian_wrt_center = Eigen::Matrix3d::Zero();
+    double squared_distance = 0.0;
+    double centerline_distance = 0.0;
+    double obstacle_radius = 0.0;
+    double clearance = 0.0;
+    bool uses_squared_distance = false;
+};
+
 void validateCapsule(const Capsule& capsule);
 void validateSphere(const Sphere& sphere);
 void validateOrientation(const Eigen::Matrix3d& orientation);
@@ -118,6 +136,36 @@ ClosestPoints closestPoints(
 
 ClosestPoints closestPoints(
     const Capsule& robot,
+    const ObstacleGeometry& obstacle
+);
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Sphere& obstacle
+);
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Capsule& obstacle
+);
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Box& obstacle
+);
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const Plane& obstacle
+);
+
+ClosestPoints closestPoints(
+    const Sphere& robot,
+    const ObstacleGeometry& obstacle
+);
+
+SphereDistanceDerivatives evaluateSphereDistanceDerivatives(
+    const Sphere& robot,
     const ObstacleGeometry& obstacle
 );
 
