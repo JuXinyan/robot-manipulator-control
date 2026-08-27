@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <optional>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -39,6 +41,32 @@ Eigen::Matrix3d ellipseOrientation(
     );
     return home_orientation
         * (rotation_x * rotation_y * rotation_z).toRotationMatrix();
+}
+
+std::string collisionSphereMetadata(
+    const fr3::Fr3Mujoco::LinkCollisionSphereSet& spheres,
+    const bool radii
+)
+{
+    std::ostringstream output;
+    output << '[' << std::setprecision(17);
+    for (std::size_t link = 0; link < spheres.size(); ++link) {
+        if (link > 0) {
+            output << ',';
+        }
+        output << '[';
+        for (std::size_t index = 0; index < spheres[link].size(); ++index) {
+            if (index > 0) {
+                output << ',';
+            }
+            output << (radii
+                ? spheres[link][index].radius
+                : spheres[link][index].offset);
+        }
+        output << ']';
+    }
+    output << ']';
+    return output.str();
 }
 
 trajectory::EllipseArcTrajectory makeHomeStartedEllipseArc(
@@ -445,6 +473,14 @@ void HocbfExperiment::onStart()
         {"collision_geometry", "fr3_link_capsules_and_mujoco_obstacle"},
         {"link_capsule_radii_m", metadataValue(link_capsule_radii)},
         {
+            "collision_sphere_offsets",
+            collisionSphereMetadata(collision_spheres_, false)
+        },
+        {
+            "collision_sphere_radii_m",
+            collisionSphereMetadata(collision_spheres_, true)
+        },
+        {
             "obstacle_type",
             std::string(math::collision::geometryTypeName(
                 obstacle_geometry.type
@@ -604,6 +640,10 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s
             ) {
                 hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
+                hocbf_metrics.critical_hocbf_psi1_link_index =
+                    static_cast<double>(link_index);
+                hocbf_metrics.critical_hocbf_psi1_sphere_index =
+                    static_cast<double>(sphere_index);
             }
             if (
                 !std::isfinite(

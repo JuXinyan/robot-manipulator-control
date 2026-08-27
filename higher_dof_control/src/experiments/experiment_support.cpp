@@ -278,6 +278,10 @@ void ExperimentLog::beginControlStep(
     sample.critical_hocbf_link_index = hocbf_metrics.critical_hocbf_link_index;
     sample.critical_hocbf_sphere_index =
         hocbf_metrics.critical_hocbf_sphere_index;
+    sample.critical_hocbf_psi1_link_index =
+        hocbf_metrics.critical_hocbf_psi1_link_index;
+    sample.critical_hocbf_psi1_sphere_index =
+        hocbf_metrics.critical_hocbf_psi1_sphere_index;
     sample.hocbf_h_m_by_link = hocbf_metrics.hocbf_h_m_by_link;
     sample.hocbf_psi1_m_s_by_link = hocbf_metrics.hocbf_psi1_m_s_by_link;
     sample.hocbf_phi2_commanded_m_s2_by_link =
@@ -589,7 +593,9 @@ void ExperimentLog::writeCsv() const
            << ",minimum_hocbf_psi1_m_s"
            << ",minimum_hocbf_phi2_m_s2"
            << ",critical_hocbf_link_index"
-           << ",critical_hocbf_sphere_index";
+           << ",critical_hocbf_sphere_index"
+           << ",critical_hocbf_psi1_link_index"
+           << ",critical_hocbf_psi1_sphere_index";
     for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
         output << ",hocbf_h_link" << link + 1 << "_m"
                << ",hocbf_psi1_link" << link + 1 << "_m_s"
@@ -633,6 +639,8 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.minimum_hocbf_phi2_m_s2
                << ',' << sample.critical_hocbf_link_index;
         output << ',' << sample.critical_hocbf_sphere_index;
+        output << ',' << sample.critical_hocbf_psi1_link_index
+               << ',' << sample.critical_hocbf_psi1_sphere_index;
         for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
             output << ',' << sample.hocbf_h_m_by_link[link]
                    << ',' << sample.hocbf_psi1_m_s_by_link[link]

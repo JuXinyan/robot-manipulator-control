@@ -95,6 +95,10 @@ struct ControlStepLogSample {
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_phi2_commanded_m_s2_by_link;
@@ -143,6 +147,10 @@ struct HocbfStepMetrics {
     double critical_hocbf_link_index =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
