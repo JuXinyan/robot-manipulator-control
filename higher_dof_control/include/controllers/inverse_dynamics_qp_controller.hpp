@@ -77,7 +77,9 @@ public:
         double control_timestep,
         double joint_acceleration_weight,
         const std::optional<JointAccelerationLinearConstraints>&
-            additional_constraints = std::nullopt
+            additional_constraints = std::nullopt,
+        const std::optional<Eigen::VectorXd>& residual_torque = std::nullopt,
+        double damped_least_squares_damping_factor = 0.3
     );
 
 private:

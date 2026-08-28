@@ -18,6 +18,7 @@ from plot_qp import (
     TARGET_COLUMNS,
     TARGET_COLOR,
     SECONDARY_COLOR,
+    SUCCESS_COLOR,
     analysis_window,
     configure_plot_style,
     load_experiment,
@@ -28,6 +29,9 @@ from plot_qp import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BASELINE = PROJECT_ROOT / "logs" / "hocbf" / "baseline_inverse_dynamics_qp.csv"
 DEFAULT_HOCBF = PROJECT_ROOT / "logs" / "hocbf" / "inverse_dynamics_qp_hocbf.csv"
+RESIDUAL_MEASURED_COLUMNS = [f"measured_residual_tau_{index}" for index in range(1, 8)]
+RESIDUAL_FILTERED_COLUMNS = [f"filtered_residual_tau_{index}" for index in range(1, 8)]
+RESIDUAL_APPLIED_COLUMNS = [f"applied_residual_tau_{index}" for index in range(1, 8)]
 
 
 def _finite_min(values: pd.Series) -> float:
@@ -76,6 +80,7 @@ def _summary(label: str, data: pd.DataFrame, start_time: float) -> dict[str, flo
     status = pd.to_numeric(window.get("solver_status", 1.0), errors="coerce").to_numpy(float)
     nominal = pd.to_numeric(window.get("nominal_qp_solve_time_us", np.nan), errors="coerce").to_numpy(float)
     finite_nominal = nominal[np.isfinite(nominal)]
+    measured_residual = window[RESIDUAL_MEASURED_COLUMNS].to_numpy(float)
     return {
         "controller": label,
         "position_rmse_norm_mm": float(np.sqrt(np.mean(window["position_error_mm"] ** 2))),
@@ -96,6 +101,7 @@ def _summary(label: str, data: pd.DataFrame, start_time: float) -> dict[str, flo
         "nominal_qp_solve_max_us": float(np.max(finite_nominal)) if finite_nominal.size else np.nan,
         "fallback_count": int(np.count_nonzero(np.isfinite(fallback) & (fallback > 0.5))),
         "complete_failure_count": int(np.count_nonzero(np.isfinite(status) & (status < 0.5))),
+        "measured_residual_rmse_nm": float(np.sqrt(np.mean(np.sum(measured_residual ** 2, axis=1)))),
     }
 
 
@@ -272,6 +278,37 @@ def plot_feasibility_diagnostic(
     save_figure(figure, output, "hocbf_ablation_feasibility_diagnostic.png")
 
 
+def plot_residual_compensation_diagnostic(
+    baseline: pd.DataFrame, hocbf: pd.DataFrame, output: Path, start: float
+) -> None:
+    figure, axes = plt.subplots(2, 2, figsize=(16, 8), sharex=True, layout="constrained")
+    labels = ((baseline, PRIMARY_COLOR, "Baseline QP"), (hocbf, SECONDARY_COLOR, HOCBF_QP_LABEL))
+    for column, (data, color, label) in enumerate(labels):
+        window = analysis_window(data, start)
+        measured = window[RESIDUAL_MEASURED_COLUMNS].to_numpy(float)
+        filtered = window[RESIDUAL_FILTERED_COLUMNS].to_numpy(float)
+        time = window["time"]
+        column_axes = axes[:, column]
+        column_axes[0].plot(time, np.linalg.norm(measured, axis=1), color=color, label="Measured residual")
+        column_axes[0].plot(time, np.linalg.norm(filtered, axis=1), color=SUCCESS_COLOR, linestyle=":", label="Filtered estimate")
+        applied = window[RESIDUAL_APPLIED_COLUMNS].to_numpy(float)
+        column_axes[0].plot(time, np.linalg.norm(applied, axis=1), color=TARGET_COLOR, linestyle="--", label="Applied residual")
+        commanded = window[RAW_COMMANDED_ACCELERATION_COLUMNS].to_numpy(float)
+        actual = window[RAW_ACTUAL_ACCELERATION_COLUMNS].to_numpy(float)
+        column_axes[1].plot(time, np.linalg.norm(commanded - actual, axis=1), color=color, label=label)
+        measured_rmse = float(np.sqrt(np.mean(np.sum(measured * measured, axis=1))))
+        print(f"{label} measured residual RMSE (analysis window): {measured_rmse:.6g} Nm")
+    for column, (_, _, label) in enumerate(labels):
+        axes[0, column].set_ylabel("Torque norm [Nm]")
+        axes[0, column].set_title(f"{label}: residual compensation")
+        axes[1, column].set_ylabel(r"$\|qdd_{cmd}-qdd_{actual}\|$ [rad/s²]")
+        axes[1, column].set_xlabel("Time [s]")
+        axes[1, column].set_title("Acceleration realization error")
+        for axis in axes[:, column]:
+            axis.legend(fontsize=8)
+    save_figure(figure, output, "hocbf_ablation_residual_compensation_diagnostic.png")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Plot the FR3 baseline-QP versus QP+HOCBF ablation.")
     parser.add_argument("--baseline-csv", type=Path, default=DEFAULT_BASELINE)
@@ -285,7 +322,13 @@ def main() -> None:
     hocbf = load_experiment(args.hocbf_csv)
     validate_hocbf_ablation_pair(baseline, hocbf, args.analysis_start)
     for data in (baseline, hocbf):
-        required = ["active_link_count", "critical_hocbf_link_index"]
+        required = [
+            "active_link_count", "critical_hocbf_link_index",
+            *[f"nominal_tau_{index}" for index in range(1, 8)],
+            *[f"applied_tau_{index}" for index in range(1, 8)],
+            *RESIDUAL_MEASURED_COLUMNS, *RESIDUAL_FILTERED_COLUMNS,
+            *RESIDUAL_APPLIED_COLUMNS,
+        ]
         for link in range(1, 8):
             required.extend(
                 [
@@ -304,6 +347,7 @@ def main() -> None:
     plot_realtime(baseline, hocbf, output, args.analysis_start)
     plot_state_diagnostic(baseline, hocbf, output, args.analysis_start)
     plot_feasibility_diagnostic(baseline, hocbf, output, args.analysis_start)
+    plot_residual_compensation_diagnostic(baseline, hocbf, output, args.analysis_start)
     rows = [_summary("Baseline QP", baseline, args.analysis_start), _summary(HOCBF_QP_LABEL, hocbf, args.analysis_start)]
     summary = pd.DataFrame(rows)
     output.mkdir(parents=True, exist_ok=True)

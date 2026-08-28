@@ -302,6 +302,26 @@ void validateHocbfExperimentConfig(
         );
     }
     if (
+        !std::isfinite(config.residual_compensation_alpha) ||
+        config.residual_compensation_alpha < 0.0 ||
+        config.residual_compensation_alpha > 1.0
+    ) {
+        throw std::invalid_argument(
+            "Residual compensation alpha must lie in [0, 1]."
+        );
+    }
+    if (
+        !std::isfinite(config.residual_gate_enter_clearance) ||
+        !std::isfinite(config.residual_gate_exit_clearance) ||
+        config.residual_gate_enter_clearance < 0.0 ||
+        config.residual_gate_enter_clearance >= config.residual_gate_exit_clearance ||
+        config.residual_gate_exit_clearance >= config.broad_phase_threshold
+    ) {
+        throw std::invalid_argument(
+            "Residual gate clearances must satisfy 0 <= enter < exit < broad phase threshold."
+        );
+    }
+    if (
         config.trajectory_type == HocbfTrajectoryType::EllipseArc &&
         (
             !config.ellipse_arc_axes_length.allFinite() ||
@@ -371,6 +391,12 @@ HocbfExperiment::HocbfExperiment(
       )
 {
     validateHocbfExperimentConfig(config_);
+    residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
+    last_trusted_residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
+    cached_nominal_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
+    cached_applied_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
+    cached_applied_residual_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
+    cached_commanded_joint_acceleration_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
 }
 
 void HocbfExperiment::onStart()
@@ -379,6 +405,13 @@ void HocbfExperiment::onStart()
     desired_orientation_ = robot_.evaluateKinematics(
         robot_.q()
     ).T_ee.block<3, 3>(0, 0);
+    residual_torque_estimate_.setZero();
+    last_trusted_residual_torque_estimate_.setZero();
+    cached_applied_residual_torque_.setZero();
+    cached_commanded_joint_acceleration_.setZero();
+    residual_compensation_gated_ = false;
+    cached_mass_matrix_.resize(fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof);
+    cached_bias_compensation_.resize(fr3::Fr3Mujoco::kDof);
     log_.start();
 
     const robot::JointLimits joint_limits = robot_.jointLimits();
@@ -498,6 +531,16 @@ void HocbfExperiment::onStart()
         {"hocbf_k1", metadataValue(config_.hocbf.k1)},
         {"hocbf_k2", metadataValue(config_.hocbf.k2)},
         {
+            "enable_residual_compensation",
+            config_.enable_residual_compensation ? "true" : "false"
+        },
+        {
+            "residual_compensation_alpha",
+            metadataValue(config_.residual_compensation_alpha)
+        },
+        {"residual_gate_enter_clearance_m", metadataValue(config_.residual_gate_enter_clearance)},
+        {"residual_gate_exit_clearance_m", metadataValue(config_.residual_gate_exit_clearance)},
+        {
             "minimum_evaluated_clearance_scope",
             "links_passing_bounding_sphere_broad_phase"
         },
@@ -517,6 +560,7 @@ void HocbfExperiment::onStart()
         {"orientation_task_weight", metadataValue(config_.orientation_task_weight)},
         {"centering_gain", metadataValue(config_.centering_gain)},
         {"nullspace_damping", metadataValue(config_.nullspace_damping)},
+        {"damping_factor", metadataValue(config_.damped_least_squares_damping_factor)},
         {"joint_acceleration_weight", metadataValue(config_.joint_acceleration_weight)}
     });
     writeExperimentMetadata(config_.log_path, metadata);
@@ -688,6 +732,27 @@ void HocbfExperiment::onControlStep(double simulation_time)
         }
     }
 
+    const double minimum_clearance =
+        hocbf_metrics.minimum_evaluated_clearance_m;
+    const bool entering_contact_risk =
+        !residual_compensation_gated_
+        && std::isfinite(minimum_clearance)
+        && minimum_clearance < config_.residual_gate_enter_clearance;
+    if (entering_contact_risk) {
+        residual_compensation_gated_ = true;
+        if (last_trusted_residual_torque_estimate_.size()
+                == fr3::Fr3Mujoco::kDof
+            && last_trusted_residual_torque_estimate_.allFinite()) {
+            residual_torque_estimate_ = last_trusted_residual_torque_estimate_;
+        } else {
+            residual_torque_estimate_.setZero();
+        }
+    } else if (residual_compensation_gated_
+               && (!std::isfinite(minimum_clearance)
+                   || minimum_clearance > config_.residual_gate_exit_clearance)) {
+        residual_compensation_gated_ = false;
+    }
+
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
     const Eigen::Index active_constraint_count =
         static_cast<Eigen::Index>(latest_hocbf_constraints_.size());
@@ -712,17 +777,28 @@ void HocbfExperiment::onControlStep(double simulation_time)
             )
             : std::nullopt;
 
+    cached_mass_matrix_ = robot_.massMatrix();
+    cached_bias_compensation_ = robot_.biasCompensation();
+    const std::optional<Eigen::VectorXd> torque_residual_for_qp =
+        config_.enable_residual_compensation
+        && !residual_compensation_gated_
+        && residual_torque_estimate_.size() == fr3::Fr3Mujoco::kDof
+        && residual_torque_estimate_.allFinite()
+            ? std::optional<Eigen::VectorXd>(residual_torque_estimate_)
+            : std::nullopt;
     latest_control_result_ = controller_.computeControl(
         reference,
         cartesian_state,
         joint_state,
         cartesian_jacobian,
         cartesian_jacobian_dot,
-        robot_.massMatrix(),
-        robot_.biasCompensation(),
+        cached_mass_matrix_,
+        cached_bias_compensation_,
         robot_.timeStep(),
         config_.joint_acceleration_weight,
-        applied_hocbf_constraints
+        applied_hocbf_constraints,
+        torque_residual_for_qp,
+        config_.damped_least_squares_damping_factor
     );
 
     if (active_constraint_count > 0
@@ -765,7 +841,33 @@ void HocbfExperiment::onControlStep(double simulation_time)
         );
     }
 
-    robot_.setTorque(latest_control_result_.torque);
+    cached_nominal_torque_ = latest_control_result_.torque;
+    cached_commanded_joint_acceleration_ = latest_control_result_.joint_acceleration;
+    if (!cached_commanded_joint_acceleration_.allFinite()) {
+        cached_commanded_joint_acceleration_.setZero();
+    }
+    if (!cached_nominal_torque_.allFinite()) {
+        cached_nominal_torque_.setZero();
+    }
+    if (!config_.enable_residual_compensation) {
+        residual_torque_estimate_.setZero();
+        cached_applied_residual_torque_.setZero();
+    } else if (!residual_compensation_gated_
+               && residual_torque_estimate_.size() == cached_nominal_torque_.size()
+               && residual_torque_estimate_.allFinite()) {
+        cached_applied_residual_torque_ = residual_torque_estimate_;
+    } else {
+        cached_applied_residual_torque_.setZero();
+    }
+    cached_applied_torque_ = cached_nominal_torque_;
+    if (config_.enable_residual_compensation && !residual_compensation_gated_) {
+        cached_applied_torque_ += cached_applied_residual_torque_;
+    }
+    if (!cached_applied_torque_.allFinite()) {
+        cached_applied_torque_ = cached_nominal_torque_;
+        residual_torque_estimate_.setZero();
+    }
+    robot_.setTorque(cached_applied_torque_);
 
     latest_profiling_.control_step_time_us =
         std::chrono::duration<double, std::micro>(
@@ -801,6 +903,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
     latest_profiling_.numerical_link_point_fallback_count = 0.0;
     latest_profiling_.fallback_activated =
         latest_control_result_.fallback_activated ? 1.0 : 0.0;
+    latest_profiling_.residual_compensation_gated =
+        residual_compensation_gated_ ? 1.0 : 0.0;
 
     const tasks::CartesianError error =
         tasks::computeCartesianError(reference, cartesian_state);
@@ -815,6 +919,10 @@ void HocbfExperiment::onControlStep(double simulation_time)
         error.orientation,
         latest_profiling_,
         hocbf_metrics
+    );
+    log_.setTorqueCompensationCommand(
+        cached_nominal_torque_, cached_applied_torque_,
+        cached_applied_residual_torque_
     );
 }
 
@@ -839,6 +947,48 @@ void HocbfExperiment::onPhysicsStepCompleted(double)
             }
         }
     }
+    Eigen::VectorXd measured_residual =
+        Eigen::VectorXd::Constant(
+            fr3::Fr3Mujoco::kDof,
+            std::numeric_limits<double>::quiet_NaN()
+        );
+    if (
+        cached_mass_matrix_.rows() == fr3::Fr3Mujoco::kDof
+        && cached_mass_matrix_.cols() == fr3::Fr3Mujoco::kDof
+        && cached_bias_compensation_.size() == fr3::Fr3Mujoco::kDof
+        && actual_joint_acceleration.size() == fr3::Fr3Mujoco::kDof
+    ) {
+        const Eigen::VectorXd actual_applied_torque = robot_.actuatorTorque();
+        if (
+            actual_applied_torque.size() == fr3::Fr3Mujoco::kDof
+            && actual_applied_torque.allFinite()
+            && actual_joint_acceleration.allFinite()
+            && cached_mass_matrix_.allFinite()
+            && cached_bias_compensation_.allFinite()
+        ) {
+            measured_residual = actual_applied_torque
+                - (
+                    cached_mass_matrix_ * actual_joint_acceleration
+                    + cached_bias_compensation_
+                );
+        }
+    }
+    if (!config_.enable_residual_compensation) {
+        residual_torque_estimate_.setZero();
+    } else if (!residual_compensation_gated_ && measured_residual.allFinite()) {
+        residual_torque_estimate_ =
+            (1.0 - config_.residual_compensation_alpha)
+                * residual_torque_estimate_
+            + config_.residual_compensation_alpha * measured_residual;
+        if (!residual_torque_estimate_.allFinite()) {
+            residual_torque_estimate_.setZero();
+        } else {
+            last_trusted_residual_torque_estimate_ = residual_torque_estimate_;
+        }
+    }
+    log_.setTorqueCompensationResidual(
+        measured_residual, residual_torque_estimate_
+    );
     log_.setActualHocbfPhi2(actual_phi2);
     log_.completePhysicsStep(
         actual_joint_acceleration,

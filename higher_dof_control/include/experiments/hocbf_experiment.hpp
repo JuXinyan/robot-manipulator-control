@@ -32,6 +32,10 @@ using HocbfTrajectory = std::variant<
 
 struct HocbfExperimentConfig : QpExperimentConfig {
     bool enable_hocbf_constraints = true;
+    bool enable_residual_compensation = true;
+    double residual_compensation_alpha = 0.1;
+    double residual_gate_enter_clearance = 0.05;
+    double residual_gate_exit_clearance = 0.08;
     constraints::HocbfParameters hocbf;
     HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::EllipseArc;
     double linear_cycle_period = 5.0;
@@ -48,7 +52,7 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     Eigen::Vector3d ellipse_arc_rotation_degrees =
         Eigen::Vector3d(10.0, -10.0, -30.0);
     double ellipse_arc_angular_speed =
-        70.0 / 180.0 * std::numbers::pi;
+        120.0 / 180.0 * std::numbers::pi;
     double ellipse_arc_start_angle = -0.7 * std::numbers::pi;
     double ellipse_arc_end_angle = 0.37 * std::numbers::pi;
 
@@ -60,7 +64,7 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     double joint_acceleration_weight = 0.01;
 
     double centering_gain = 15.0;
-    double nullspace_damping = 0.1;
+    double nullspace_damping = 8.0;
 };
 
 class HocbfExperiment final
@@ -101,6 +105,16 @@ private:
     std::optional<TrajectoryOverlay> overlay_;
 
     Eigen::Matrix3d desired_orientation_ = Eigen::Matrix3d::Identity();
+
+    Eigen::MatrixXd cached_mass_matrix_;
+    Eigen::VectorXd cached_bias_compensation_;
+    Eigen::VectorXd residual_torque_estimate_;
+    Eigen::VectorXd last_trusted_residual_torque_estimate_;
+    Eigen::VectorXd cached_nominal_torque_;
+    Eigen::VectorXd cached_applied_torque_;
+    Eigen::VectorXd cached_applied_residual_torque_;
+    Eigen::VectorXd cached_commanded_joint_acceleration_;
+    bool residual_compensation_gated_ = false;
 
     ControlStepProfiling latest_profiling_;
 

@@ -43,6 +43,7 @@ struct ExperimentConfig {
     Eigen::Vector3d ellipse_rotation_degrees = Eigen::Vector3d(- 15.0, 20.0, 15.0);
 
     double jacobian_relative_tolerance = 1e-4;
+    double damped_least_squares_damping_factor = 0.3;
 
     ExperimentLogMode log_mode = ExperimentLogMode::Analysis;
     std::filesystem::path model_path;
@@ -60,6 +61,11 @@ struct ControlStepLogSample {
     robot::JointState joint_state;
     Eigen::VectorXd actual_joint_acceleration;
     Eigen::VectorXd commanded_torque;
+    Eigen::VectorXd nominal_torque;
+    Eigen::VectorXd applied_torque;
+    Eigen::VectorXd measured_residual_torque;
+    Eigen::VectorXd filtered_residual_torque;
+    Eigen::VectorXd applied_residual_torque;
     Eigen::VectorXd actual_actuator_torque;
     Eigen::VectorXd commanded_joint_acceleration;
     double solver_time_us = 0.0;
@@ -83,6 +89,9 @@ struct ControlStepLogSample {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
+    double residual_compensation_gated = 0.0;
+    double measured_residual_norm_nm = std::numeric_limits<double>::quiet_NaN();
+    double applied_residual_norm_nm = 0.0;
     double minimum_evaluated_clearance_m =
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_h_m =
@@ -127,6 +136,7 @@ struct ControlStepProfiling {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
+    double residual_compensation_gated = 0.0;
 };
 
 struct HocbfStepMetrics {
@@ -189,6 +199,17 @@ public:
 
     void setActualHocbfPhi2(
         const std::array<double, kHOCBFLinkCount>& phi2_actual_by_link
+    );
+
+    void setTorqueCompensationCommand(
+        const Eigen::VectorXd& nominal_torque,
+        const Eigen::VectorXd& applied_torque,
+        const Eigen::VectorXd& applied_residual_torque
+    );
+
+    void setTorqueCompensationResidual(
+        const Eigen::VectorXd& measured_residual_torque,
+        const Eigen::VectorXd& filtered_residual_torque
     );
 
     void finish();

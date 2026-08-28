@@ -29,8 +29,7 @@ struct RedundancyExperimentConfig
     RedundancyMode redundancy_mode = RedundancyMode::Disabled;
 
     double centering_gain = 2.0;
-    double nullspace_damping = 0.1;
-    double damped_least_squares_damping_factor = 0.3;
+    double nullspace_damping = 2.0;
 
     std::filesystem::path log_path;
 };

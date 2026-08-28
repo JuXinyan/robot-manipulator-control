@@ -1,4 +1,5 @@
 #include "controllers/inverse_dynamics_qp_controller.hpp"
+#include "kinematics/nullspace.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -359,7 +360,9 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
     double control_timestep,
     double joint_acceleration_weight,
     const std::optional<JointAccelerationLinearConstraints>&
-        additional_constraints
+        additional_constraints,
+    const std::optional<Eigen::VectorXd>& residual_torque,
+    double damped_least_squares_damping_factor
 ){
     const Eigen::Index joint_count =
         joint_limits_.position.lower.size();
@@ -380,6 +383,18 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
         joint_count,
         additional_constraint_capacity_
     );
+    if (residual_torque.has_value() &&
+        (residual_torque->size() != joint_count || !residual_torque->allFinite())) {
+        throw std::invalid_argument(
+            "Residual torque must be a finite vector matching the joint count."
+        );
+    }
+    if (!std::isfinite(damped_least_squares_damping_factor) ||
+        damped_least_squares_damping_factor <= 0.0) {
+        throw std::invalid_argument(
+            "Damped least-squares damping factor must be positive."
+        );
+    }
 
     const tasks::CartesianError error =
         tasks::computeCartesianError(reference, cartesian_state);
@@ -406,9 +421,16 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
             joint_limits_.position.lower,
             joint_limits_.position.upper
         );
+    const Eigen::MatrixXd null_space_projector =
+        kinematics::dampedNullSpaceProjector(
+            cartesian_jacobian,
+            damped_least_squares_damping_factor
+        );
     const Eigen::VectorXd preferred_joint_acceleration =
-        -centering_gain_ * centering_gradient
-        -nullspace_damping_ * joint_velocity;
+        null_space_projector * (
+            -centering_gain_ * centering_gradient
+            -nullspace_damping_ * joint_velocity
+        );
 
     // 1. Hessian
     const Eigen::MatrixXd hessian = cartesian_jacobian.transpose()
@@ -440,12 +462,16 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
     Eigen::VectorXd upper_bound(constraint_matrix.rows());
 
     lower_bound.head(joint_count) = acceleration_bounds.combined.lower;
+    const Eigen::VectorXd torque_offset =
+        bias_torque + (residual_torque.has_value()
+            ? residual_torque.value()
+            : Eigen::VectorXd::Zero(joint_count));
     lower_bound.segment(joint_count, joint_count) =
-        joint_limits_.torque.lower - bias_torque;
+        joint_limits_.torque.lower - torque_offset;
 
     upper_bound.head(joint_count) = acceleration_bounds.combined.upper;
     upper_bound.segment(joint_count, joint_count) =
-        joint_limits_.torque.upper - bias_torque;
+        joint_limits_.torque.upper - torque_offset;
 
     if (additional_constraint_capacity_ > 0) {
         constraint_matrix.bottomRows(

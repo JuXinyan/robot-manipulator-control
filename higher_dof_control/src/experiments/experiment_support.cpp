@@ -234,6 +234,13 @@ void ExperimentLog::beginControlStep(
     sample.time = time;
     sample.joint_state = joint_state;
     sample.commanded_torque = commanded_torque;
+    sample.nominal_torque = commanded_torque;
+    sample.applied_torque = commanded_torque;
+    sample.measured_residual_torque =
+        Eigen::VectorXd::Constant(joint_count, std::numeric_limits<double>::quiet_NaN());
+    sample.filtered_residual_torque =
+        Eigen::VectorXd::Constant(joint_count, std::numeric_limits<double>::quiet_NaN());
+    sample.applied_residual_torque = Eigen::VectorXd::Zero(joint_count);
     sample.commanded_joint_acceleration = commanded_joint_acceleration;
     sample.solver_time_us = solver_time_us;
     sample.solver_status = solver_status;
@@ -270,6 +277,7 @@ void ExperimentLog::beginControlStep(
     sample.numerical_link_point_fallback_count =
         profiling.numerical_link_point_fallback_count;
     sample.fallback_activated = profiling.fallback_activated;
+    sample.residual_compensation_gated = profiling.residual_compensation_gated;
     sample.minimum_evaluated_clearance_m =
         hocbf_metrics.minimum_evaluated_clearance_m;
     sample.minimum_hocbf_h_m = hocbf_metrics.minimum_hocbf_h_m;
@@ -532,6 +540,52 @@ void ExperimentLog::setActualHocbfPhi2(
     pending_sample_->hocbf_phi2_actual_m_s2_by_link = phi2_actual_by_link;
 }
 
+void ExperimentLog::setTorqueCompensationCommand(
+    const Eigen::VectorXd& nominal_torque,
+    const Eigen::VectorXd& applied_torque,
+    const Eigen::VectorXd& applied_residual_torque
+)
+{
+    if (!pending_sample_.has_value()) {
+        throw std::logic_error("No control-step log sample is awaiting completion.");
+    }
+    if (
+        nominal_torque.size() != joint_limits_.position.lower.size()
+        || applied_torque.size() != joint_limits_.position.lower.size()
+        || applied_residual_torque.size() != joint_limits_.position.lower.size()
+        || !nominal_torque.allFinite()
+        || !applied_torque.allFinite()
+        || !applied_residual_torque.allFinite()
+    ) {
+        throw std::invalid_argument("Torque compensation diagnostics must be finite seven-DOF vectors.");
+    }
+    pending_sample_->nominal_torque = nominal_torque;
+    pending_sample_->applied_torque = applied_torque;
+    pending_sample_->applied_residual_torque = applied_residual_torque;
+    pending_sample_->applied_residual_norm_nm = applied_residual_torque.norm();
+}
+
+void ExperimentLog::setTorqueCompensationResidual(
+    const Eigen::VectorXd& measured_residual_torque,
+    const Eigen::VectorXd& filtered_residual_torque
+)
+{
+    if (!pending_sample_.has_value()) {
+        throw std::logic_error("No control-step log sample is awaiting completion.");
+    }
+    if (
+        measured_residual_torque.size() != joint_limits_.position.lower.size()
+        || filtered_residual_torque.size() != joint_limits_.position.lower.size()
+    ) {
+        throw std::invalid_argument("Torque residual diagnostics have inconsistent dimensions.");
+    }
+    pending_sample_->measured_residual_torque = measured_residual_torque;
+    pending_sample_->filtered_residual_torque = filtered_residual_torque;
+    pending_sample_->measured_residual_norm_nm = measured_residual_torque.allFinite()
+        ? measured_residual_torque.norm()
+        : std::numeric_limits<double>::quiet_NaN();
+}
+
 void ExperimentLog::finish()
 {
     if (finished_) {
@@ -569,6 +623,14 @@ void ExperimentLog::writeCsv() const
             output << ',' << group << index + 1;
         }
     }
+    for (const char* group : {
+        "nominal_tau_", "applied_tau_", "measured_residual_tau_",
+        "filtered_residual_tau_", "applied_residual_tau_"
+    }) {
+        for (Eigen::Index index = 0; index < joint_count; ++index) {
+            output << ',' << group << index + 1;
+        }
+    }
     output << ",solver_time_us,solver_status"
            << ",control_step_time_us"
            << ",scalar_clearance_derivative_time_us"
@@ -588,6 +650,8 @@ void ExperimentLog::writeCsv() const
            << ",numerical_link_point_slow_path_count"
            << ",numerical_link_point_fallback_count"
            << ",fallback_activated"
+           << ",residual_compensation_gated"
+           << ",measured_residual_norm_nm,applied_residual_norm_nm"
            << ",minimum_evaluated_clearance_m"
            << ",minimum_hocbf_h_m"
            << ",minimum_hocbf_psi1_m_s"
@@ -612,6 +676,11 @@ void ExperimentLog::writeCsv() const
         writeVector(output, sample.commanded_torque);
         writeVector(output, sample.actual_actuator_torque);
         writeVector(output, sample.commanded_joint_acceleration);
+        writeVector(output, sample.nominal_torque);
+        writeVector(output, sample.applied_torque);
+        writeVector(output, sample.measured_residual_torque);
+        writeVector(output, sample.filtered_residual_torque);
+        writeVector(output, sample.applied_residual_torque);
         output << ',' << sample.solver_time_us
                << ',' << sample.solver_status
                << ',' << sample.control_step_time_us
@@ -633,6 +702,9 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.numerical_link_point_slow_path_count
                << ',' << sample.numerical_link_point_fallback_count
                << ',' << sample.fallback_activated
+               << ',' << sample.residual_compensation_gated
+               << ',' << sample.measured_residual_norm_nm
+               << ',' << sample.applied_residual_norm_nm
                << ',' << sample.minimum_evaluated_clearance_m
                << ',' << sample.minimum_hocbf_h_m
                << ',' << sample.minimum_hocbf_psi1_m_s

@@ -23,7 +23,7 @@ struct QpExperimentConfig : ExperimentConfig {
     double joint_acceleration_weight = 0.01;
 
     double centering_gain = 10.0;
-    double nullspace_damping = 0.1;
+    double nullspace_damping = 2.0;
 
     std::filesystem::path log_path;
 };
