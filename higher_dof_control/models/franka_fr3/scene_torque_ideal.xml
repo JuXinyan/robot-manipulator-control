@@ -1,3 +1,7 @@
+<!--
+  Derived from MuJoCo Menagerie's Apache-2.0 FR3 scene.
+  Modified by JuXinyan in 2026 to load the ideal torque-actuated model.
+-->
 <mujoco model="fr3_torque scene">
   <include file="fr3_torque_ideal.xml"/>
 

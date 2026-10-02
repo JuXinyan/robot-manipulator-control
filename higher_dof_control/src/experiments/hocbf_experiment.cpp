@@ -21,6 +21,9 @@ namespace experiments {
 
 namespace {
 
+constexpr double kHocbfClearanceIdentityTolerance = 1e-12;
+constexpr double kHocbfDistanceDifferentiabilityTolerance = 1e-12;
+
 Eigen::Matrix3d ellipseOrientation(
     const Eigen::Matrix3d& home_orientation,
     const Eigen::Vector3d& rotation_degrees
@@ -210,44 +213,42 @@ SphereHocbfEvaluation evaluateSphereHocbf(
 
     SphereHocbfEvaluation result;
     result.clearance = distance.clearance;
-    Eigen::Vector3d h_gradient_wrt_center =
+    Eigen::Vector3d clearance_gradient_wrt_center =
         distance.gradient_wrt_center;
+    Eigen::Matrix3d clearance_hessian_wrt_center =
+        distance.hessian_wrt_center;
     if (distance.uses_squared_distance) {
-        const double margin = sphere.sphere.radius
-            + distance.obstacle_radius
-            + parameters.safety_distance;
-        if (!std::isfinite(margin) || margin < 0.0) {
+        const double rho = distance.centerline_distance;
+        if (!std::isfinite(rho) || rho <= kHocbfDistanceDifferentiabilityTolerance) {
             throw std::runtime_error(
-                "Sphere HOCBF clearance margin is invalid."
+                "Sphere HOCBF clearance is non-differentiable at zero centerline distance."
             );
         }
-        if (margin <= 0.0) {
-            throw std::runtime_error(
-                "Sphere HOCBF squared-distance margin must be positive."
-            );
-        }
-        // Normalize the squared-distance barrier by 2*margin.  This is a
-        // positive scaling of h (and therefore leaves its safe set and QP
-        // feasible set unchanged) while keeping h, h_dot and the drift in
-        // the same metre-based units as the existing plane branch.
-        const double normalization = 2.0 * margin;
-        result.h = (
-            distance.squared_distance - margin * margin
-        ) / normalization;
-        h_gradient_wrt_center /= normalization;
-        result.h_dot = h_gradient_wrt_center.dot(center_velocity);
-        result.second_order_drift =
-            center_velocity.dot(
-                distance.hessian_wrt_center * center_velocity
-            ) / normalization
-            + h_gradient_wrt_center.dot(center_drift);
-    } else {
-        result.h = distance.clearance - parameters.safety_distance;
-        result.h_dot = h_gradient_wrt_center.dot(center_velocity);
-        result.second_order_drift = h_gradient_wrt_center.dot(center_drift);
+        const double inverse_two_rho = 0.5 / rho;
+        const double inverse_four_rho_cubed =
+            0.25 / (rho * rho * rho);
+        clearance_gradient_wrt_center *= inverse_two_rho;
+        clearance_hessian_wrt_center =
+            distance.hessian_wrt_center * inverse_two_rho
+            - distance.gradient_wrt_center
+                * distance.gradient_wrt_center.transpose()
+                * inverse_four_rho_cubed;
     }
-    result.h_gradient = h_gradient_wrt_center.transpose()
+    result.h = result.clearance - parameters.safety_distance;
+    result.h_dot = clearance_gradient_wrt_center.dot(center_velocity);
+    result.second_order_drift =
+        center_velocity.dot(clearance_hessian_wrt_center * center_velocity)
+        + clearance_gradient_wrt_center.dot(center_drift);
+    result.h_gradient = clearance_gradient_wrt_center.transpose()
         * sphere.position_jacobian;
+    const double clearance_identity_error = std::abs(
+        result.h - (result.clearance - parameters.safety_distance)
+    );
+    if (clearance_identity_error > kHocbfClearanceIdentityTolerance) {
+        throw std::runtime_error(
+            "Sphere HOCBF h is inconsistent with surface clearance."
+        );
+    }
     if (
         !std::isfinite(result.clearance) ||
         !std::isfinite(result.h) ||
@@ -311,17 +312,6 @@ void validateHocbfExperimentConfig(
         );
     }
     if (
-        !std::isfinite(config.residual_gate_enter_clearance) ||
-        !std::isfinite(config.residual_gate_exit_clearance) ||
-        config.residual_gate_enter_clearance < 0.0 ||
-        config.residual_gate_enter_clearance >= config.residual_gate_exit_clearance ||
-        config.residual_gate_exit_clearance >= config.broad_phase_threshold
-    ) {
-        throw std::invalid_argument(
-            "Residual gate clearances must satisfy 0 <= enter < exit < broad phase threshold."
-        );
-    }
-    if (
         config.trajectory_type == HocbfTrajectoryType::EllipseArc &&
         (
             !config.ellipse_arc_axes_length.allFinite() ||
@@ -379,7 +369,9 @@ HocbfExperiment::HocbfExperiment(
           config_.centering_gain,
           config_.nullspace_damping,
           config_.enable_hocbf_constraints
-              ? static_cast<Eigen::Index>(robot_.collisionSphereCapacity())
+              ? static_cast<Eigen::Index>(
+                    robot_.collisionSphereCapacity() * robot_.obstacleCount()
+                )
               : 0
       ),
       trajectory_(makeHocbfTrajectory(robot_, config_)),
@@ -392,7 +384,6 @@ HocbfExperiment::HocbfExperiment(
 {
     validateHocbfExperimentConfig(config_);
     residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
-    last_trusted_residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_nominal_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_applied_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_applied_residual_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
@@ -406,10 +397,8 @@ void HocbfExperiment::onStart()
         robot_.q()
     ).T_ee.block<3, 3>(0, 0);
     residual_torque_estimate_.setZero();
-    last_trusted_residual_torque_estimate_.setZero();
     cached_applied_residual_torque_.setZero();
     cached_commanded_joint_acceleration_.setZero();
-    residual_compensation_gated_ = false;
     cached_mass_matrix_.resize(fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof);
     cached_bias_compensation_.resize(fr3::Fr3Mujoco::kDof);
     log_.start();
@@ -481,8 +470,8 @@ void HocbfExperiment::onStart()
         link_capsule_radii(static_cast<Eigen::Index>(index)) =
             config_.link_capsule_radii[index];
     }
-    const math::collision::ObstacleGeometry obstacle_geometry =
-        robot_.obstacleGeometry();
+    const std::vector<math::collision::ObstacleGeometry> obstacle_geometries =
+        robot_.obstacleGeometries();
     metadata.insert(metadata.end(), {
         {
             "controller_type",
@@ -503,7 +492,7 @@ void HocbfExperiment::onStart()
             "onControlStep through setTorque, excluding log serialization"
         },
         {"profiling_clock", "steady_clock"},
-        {"collision_geometry", "fr3_link_capsules_and_mujoco_obstacle"},
+        {"collision_geometry", "fr3_link_capsules_and_mujoco_obstacles"},
         {"link_capsule_radii_m", metadataValue(link_capsule_radii)},
         {
             "collision_sphere_offsets",
@@ -513,18 +502,7 @@ void HocbfExperiment::onStart()
             "collision_sphere_radii_m",
             collisionSphereMetadata(collision_spheres_, true)
         },
-        {
-            "obstacle_type",
-            std::string(math::collision::geometryTypeName(
-                obstacle_geometry.type
-            ))
-        },
-        {"obstacle_position_m", metadataValue(obstacle_geometry.position)},
-        {
-            "obstacle_orientation",
-            metadataValue(obstacle_geometry.orientation)
-        },
-        {"obstacle_size_m", metadataValue(obstacle_geometry.size)},
+        {"obstacle_count", metadataValue(obstacle_geometries.size())},
         {"broad_phase_threshold_m", metadataValue(config_.broad_phase_threshold)},
         {"activation_threshold_m", metadataValue(config_.activation_threshold)},
         {"hocbf_safety_distance_m", metadataValue(config_.hocbf.safety_distance)},
@@ -538,11 +516,9 @@ void HocbfExperiment::onStart()
             "residual_compensation_alpha",
             metadataValue(config_.residual_compensation_alpha)
         },
-        {"residual_gate_enter_clearance_m", metadataValue(config_.residual_gate_enter_clearance)},
-        {"residual_gate_exit_clearance_m", metadataValue(config_.residual_gate_exit_clearance)},
         {
             "minimum_evaluated_clearance_scope",
-            "links_passing_bounding_sphere_broad_phase"
+            "sphere_obstacle_pairs_for_links_passing_bounding_sphere_broad_phase"
         },
         {
             "hocbf_raw_metric_scope",
@@ -563,6 +539,19 @@ void HocbfExperiment::onStart()
         {"damping_factor", metadataValue(config_.damped_least_squares_damping_factor)},
         {"joint_acceleration_weight", metadataValue(config_.joint_acceleration_weight)}
     });
+    for (std::size_t index = 0; index < obstacle_geometries.size(); ++index) {
+        const auto& obstacle = obstacle_geometries[index];
+        const std::string prefix = "obstacle_" + std::to_string(index + 1);
+        metadata.insert(metadata.end(), {
+            {
+                prefix + "_type",
+                std::string(math::collision::geometryTypeName(obstacle.type))
+            },
+            {prefix + "_position_m", metadataValue(obstacle.position)},
+            {prefix + "_orientation", metadataValue(obstacle.orientation)},
+            {prefix + "_size_m", metadataValue(obstacle.size)}
+        });
+    }
     writeExperimentMetadata(config_.log_path, metadata);
 }
 
@@ -596,11 +585,13 @@ void HocbfExperiment::onControlStep(double simulation_time)
         joint_state.velocity
     );
 
-    const math::collision::ObstacleGeometry obstacle_geometry =
-        robot_.obstacleGeometry();
+    const std::vector<math::collision::ObstacleGeometry> obstacle_geometries =
+        robot_.obstacleGeometries();
 
     latest_hocbf_constraints_.clear();
-    latest_hocbf_constraints_.reserve(robot_.collisionSphereCapacity());
+    latest_hocbf_constraints_.reserve(
+        robot_.collisionSphereCapacity() * obstacle_geometries.size()
+    );
     std::array<bool, fr3::Fr3Mujoco::kDof> active_links{};
 
     for (std::size_t link_index = 0;
@@ -614,115 +605,129 @@ void HocbfExperiment::onControlStep(double simulation_time)
             config_.link_capsule_radii[link_index]
         };
         math::collision::validateCapsule(link_capsule);
-        if (!math::collision::passesBoundingSphereBroadPhase(
-                link_capsule,
-                obstacle_geometry,
-                config_.broad_phase_threshold)) {
-            continue;
-        }
-
         const std::vector<fr3::Fr3Mujoco::LinkCollisionSphereKinematics>
             sphere_kinematics = robot_.evaluateLinkCollisionSphereKinematics(
                 link_index,
                 collision_spheres_[link_index],
                 kinematics
             );
-        for (std::size_t sphere_index = 0;
-             sphere_index < sphere_kinematics.size();
-             ++sphere_index) {
-            const auto sphere_evaluation_start =
-                std::chrono::steady_clock::now();
-            const auto& sphere = sphere_kinematics[sphere_index];
-            const SphereHocbfEvaluation evaluation = evaluateSphereHocbf(
-                sphere,
-                obstacle_geometry,
-                config_.hocbf,
-                joint_state.velocity
-            );
-            if (
-                !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m)
-                || evaluation.clearance
-                    < hocbf_metrics.minimum_evaluated_clearance_m
-            ) {
-                hocbf_metrics.minimum_evaluated_clearance_m =
-                    evaluation.clearance;
+        for (std::size_t obstacle_index = 0;
+             obstacle_index < obstacle_geometries.size();
+             ++obstacle_index) {
+            const auto& obstacle_geometry = obstacle_geometries[obstacle_index];
+            if (!math::collision::passesBoundingSphereBroadPhase(
+                    link_capsule,
+                    obstacle_geometry,
+                    config_.broad_phase_threshold)) {
+                continue;
             }
-            if (
-                !std::isfinite(
-                    hocbf_metrics.hocbf_h_m_by_link[link_index]
-                )
-                || evaluation.h
-                    < hocbf_metrics.hocbf_h_m_by_link[link_index]
-            ) {
-                hocbf_metrics.hocbf_h_m_by_link[link_index] = evaluation.h;
-            }
-            if (
-                !std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
-                || evaluation.h < hocbf_metrics.minimum_hocbf_h_m
-            ) {
-                hocbf_metrics.minimum_hocbf_h_m = evaluation.h;
-                hocbf_metrics.critical_hocbf_link_index =
-                    static_cast<double>(link_index);
-                hocbf_metrics.critical_hocbf_sphere_index =
-                    static_cast<double>(sphere_index);
-            }
-            if (evaluation.clearance >= config_.activation_threshold) {
+            for (std::size_t sphere_index = 0;
+                 sphere_index < sphere_kinematics.size();
+                 ++sphere_index) {
+                const auto sphere_evaluation_start =
+                    std::chrono::steady_clock::now();
+                const auto& sphere = sphere_kinematics[sphere_index];
+                const SphereHocbfEvaluation evaluation = evaluateSphereHocbf(
+                    sphere,
+                    obstacle_geometry,
+                    config_.hocbf,
+                    joint_state.velocity
+                );
+                if (
+                    !std::isfinite(hocbf_metrics.minimum_evaluated_clearance_m)
+                    || evaluation.clearance
+                        < hocbf_metrics.minimum_evaluated_clearance_m
+                ) {
+                    hocbf_metrics.minimum_evaluated_clearance_m =
+                        evaluation.clearance;
+                    hocbf_metrics.critical_clearance_link_index =
+                        static_cast<double>(link_index);
+                    hocbf_metrics.critical_clearance_sphere_index =
+                        static_cast<double>(sphere_index);
+                    hocbf_metrics.critical_clearance_obstacle_index =
+                        static_cast<double>(obstacle_index);
+                }
+                if (
+                    !std::isfinite(
+                        hocbf_metrics.hocbf_h_m_by_link[link_index]
+                    )
+                    || evaluation.h
+                        < hocbf_metrics.hocbf_h_m_by_link[link_index]
+                ) {
+                    hocbf_metrics.hocbf_h_m_by_link[link_index] = evaluation.h;
+                }
+                if (
+                    !std::isfinite(hocbf_metrics.minimum_hocbf_h_m)
+                    || evaluation.h < hocbf_metrics.minimum_hocbf_h_m
+                ) {
+                    hocbf_metrics.minimum_hocbf_h_m = evaluation.h;
+                    hocbf_metrics.critical_hocbf_link_index =
+                        static_cast<double>(link_index);
+                    hocbf_metrics.critical_hocbf_sphere_index =
+                        static_cast<double>(sphere_index);
+                    hocbf_metrics.critical_hocbf_obstacle_index =
+                        static_cast<double>(obstacle_index);
+                }
+                if (evaluation.clearance >= config_.activation_threshold) {
+                    collision_sphere_hocbf_evaluation_time_us +=
+                        std::chrono::duration<double, std::micro>(
+                            std::chrono::steady_clock::now()
+                            - sphere_evaluation_start
+                        ).count();
+                    continue;
+                }
+
+                active_links[link_index] = true;
+                ++active_collision_sphere_count;
+                const double psi1 = evaluation.h_dot
+                    + config_.hocbf.k1 * evaluation.h;
+                if (
+                    !std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
+                    || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s
+                ) {
+                    hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
+                    hocbf_metrics.critical_hocbf_psi1_link_index =
+                        static_cast<double>(link_index);
+                    hocbf_metrics.critical_hocbf_psi1_sphere_index =
+                        static_cast<double>(sphere_index);
+                    hocbf_metrics.critical_hocbf_psi1_obstacle_index =
+                        static_cast<double>(obstacle_index);
+                }
+                if (
+                    !std::isfinite(
+                        hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
+                    )
+                    || psi1 < hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
+                ) {
+                    hocbf_metrics.hocbf_psi1_m_s_by_link[link_index] = psi1;
+                }
+
+                const auto hocbf_constraint_start =
+                    std::chrono::steady_clock::now();
+                constraints::HocbfInput hocbf_input;
+                hocbf_input.h_gradient = evaluation.h_gradient;
+                hocbf_input.h = evaluation.h;
+                hocbf_input.h_dot = evaluation.h_dot;
+                hocbf_input.second_order_drift = evaluation.second_order_drift;
+                latest_hocbf_constraints_.push_back({
+                    link_index,
+                    sphere_index,
+                    constraints::buildHocbfConstraint(
+                        hocbf_input,
+                        config_.hocbf
+                    )
+                });
+                hocbf_constraint_construction_time_us +=
+                    std::chrono::duration<double, std::micro>(
+                        std::chrono::steady_clock::now()
+                        - hocbf_constraint_start
+                    ).count();
                 collision_sphere_hocbf_evaluation_time_us +=
                     std::chrono::duration<double, std::micro>(
                         std::chrono::steady_clock::now()
                         - sphere_evaluation_start
                     ).count();
-                continue;
             }
-
-            active_links[link_index] = true;
-            ++active_collision_sphere_count;
-            const double psi1 = evaluation.h_dot
-                + config_.hocbf.k1 * evaluation.h;
-            if (
-                !std::isfinite(hocbf_metrics.minimum_hocbf_psi1_m_s)
-                || psi1 < hocbf_metrics.minimum_hocbf_psi1_m_s
-            ) {
-                hocbf_metrics.minimum_hocbf_psi1_m_s = psi1;
-                hocbf_metrics.critical_hocbf_psi1_link_index =
-                    static_cast<double>(link_index);
-                hocbf_metrics.critical_hocbf_psi1_sphere_index =
-                    static_cast<double>(sphere_index);
-            }
-            if (
-                !std::isfinite(
-                    hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
-                )
-                || psi1 < hocbf_metrics.hocbf_psi1_m_s_by_link[link_index]
-            ) {
-                hocbf_metrics.hocbf_psi1_m_s_by_link[link_index] = psi1;
-            }
-
-            const auto hocbf_constraint_start =
-                std::chrono::steady_clock::now();
-            constraints::HocbfInput hocbf_input;
-            hocbf_input.h_gradient = evaluation.h_gradient;
-            hocbf_input.h = evaluation.h;
-            hocbf_input.h_dot = evaluation.h_dot;
-            hocbf_input.second_order_drift = evaluation.second_order_drift;
-            latest_hocbf_constraints_.push_back({
-                link_index,
-                sphere_index,
-                constraints::buildHocbfConstraint(
-                    hocbf_input,
-                    config_.hocbf
-                )
-            });
-            hocbf_constraint_construction_time_us +=
-                std::chrono::duration<double, std::micro>(
-                    std::chrono::steady_clock::now()
-                    - hocbf_constraint_start
-                ).count();
-            collision_sphere_hocbf_evaluation_time_us +=
-                std::chrono::duration<double, std::micro>(
-                    std::chrono::steady_clock::now()
-                    - sphere_evaluation_start
-                ).count();
         }
     }
 
@@ -730,27 +735,6 @@ void HocbfExperiment::onControlStep(double simulation_time)
         if (active) {
             ++active_link_count;
         }
-    }
-
-    const double minimum_clearance =
-        hocbf_metrics.minimum_evaluated_clearance_m;
-    const bool entering_contact_risk =
-        !residual_compensation_gated_
-        && std::isfinite(minimum_clearance)
-        && minimum_clearance < config_.residual_gate_enter_clearance;
-    if (entering_contact_risk) {
-        residual_compensation_gated_ = true;
-        if (last_trusted_residual_torque_estimate_.size()
-                == fr3::Fr3Mujoco::kDof
-            && last_trusted_residual_torque_estimate_.allFinite()) {
-            residual_torque_estimate_ = last_trusted_residual_torque_estimate_;
-        } else {
-            residual_torque_estimate_.setZero();
-        }
-    } else if (residual_compensation_gated_
-               && (!std::isfinite(minimum_clearance)
-                   || minimum_clearance > config_.residual_gate_exit_clearance)) {
-        residual_compensation_gated_ = false;
     }
 
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
@@ -781,7 +765,6 @@ void HocbfExperiment::onControlStep(double simulation_time)
     cached_bias_compensation_ = robot_.biasCompensation();
     const std::optional<Eigen::VectorXd> torque_residual_for_qp =
         config_.enable_residual_compensation
-        && !residual_compensation_gated_
         && residual_torque_estimate_.size() == fr3::Fr3Mujoco::kDof
         && residual_torque_estimate_.allFinite()
             ? std::optional<Eigen::VectorXd>(residual_torque_estimate_)
@@ -850,9 +833,8 @@ void HocbfExperiment::onControlStep(double simulation_time)
         cached_nominal_torque_.setZero();
     }
     if (!config_.enable_residual_compensation) {
-        residual_torque_estimate_.setZero();
         cached_applied_residual_torque_.setZero();
-    } else if (!residual_compensation_gated_
+    } else if (latest_control_result_.solver_succeeded
                && residual_torque_estimate_.size() == cached_nominal_torque_.size()
                && residual_torque_estimate_.allFinite()) {
         cached_applied_residual_torque_ = residual_torque_estimate_;
@@ -860,11 +842,13 @@ void HocbfExperiment::onControlStep(double simulation_time)
         cached_applied_residual_torque_.setZero();
     }
     cached_applied_torque_ = cached_nominal_torque_;
-    if (config_.enable_residual_compensation && !residual_compensation_gated_) {
+    if (config_.enable_residual_compensation
+        && latest_control_result_.solver_succeeded) {
         cached_applied_torque_ += cached_applied_residual_torque_;
     }
     if (!cached_applied_torque_.allFinite()) {
         cached_applied_torque_ = cached_nominal_torque_;
+        cached_applied_residual_torque_.setZero();
         residual_torque_estimate_.setZero();
     }
     robot_.setTorque(cached_applied_torque_);
@@ -903,8 +887,6 @@ void HocbfExperiment::onControlStep(double simulation_time)
     latest_profiling_.numerical_link_point_fallback_count = 0.0;
     latest_profiling_.fallback_activated =
         latest_control_result_.fallback_activated ? 1.0 : 0.0;
-    latest_profiling_.residual_compensation_gated =
-        residual_compensation_gated_ ? 1.0 : 0.0;
 
     const tasks::CartesianError error =
         tasks::computeCartesianError(reference, cartesian_state);
@@ -973,17 +955,13 @@ void HocbfExperiment::onPhysicsStepCompleted(double)
                 );
         }
     }
-    if (!config_.enable_residual_compensation) {
-        residual_torque_estimate_.setZero();
-    } else if (!residual_compensation_gated_ && measured_residual.allFinite()) {
+    if (measured_residual.allFinite()) {
         residual_torque_estimate_ =
             (1.0 - config_.residual_compensation_alpha)
                 * residual_torque_estimate_
             + config_.residual_compensation_alpha * measured_residual;
         if (!residual_torque_estimate_.allFinite()) {
             residual_torque_estimate_.setZero();
-        } else {
-            last_trusted_residual_torque_estimate_ = residual_torque_estimate_;
         }
     }
     log_.setTorqueCompensationResidual(

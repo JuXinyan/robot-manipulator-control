@@ -200,13 +200,11 @@ def _collision_sphere_templates(
 def _obstacle_barrier(
     model: mujoco.MjModel,
     data: mujoco.MjData,
+    geom_id: int,
     center: np.ndarray,
     radius: float,
     safety_distance: float,
 ) -> float:
-    geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "static_obstacle_geom")
-    if geom_id < 0:
-        raise ValueError("Model is missing static_obstacle_geom")
     geom_type = int(model.geom_type[geom_id])
     position = data.geom_xpos[geom_id]
     orientation = data.geom_xmat[geom_id].reshape(3, 3)
@@ -249,6 +247,17 @@ def _obstacle_barrier(
     raise ValueError(f"Unsupported obstacle geom type {geom_type}")
 
 
+def _obstacle_geom_ids(model: mujoco.MjModel) -> list[int]:
+    geom_ids = []
+    for geom_id in range(model.ngeom):
+        name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom_id)
+        if name is not None and name.startswith("static_obstacle"):
+            geom_ids.append(geom_id)
+    if not geom_ids:
+        raise ValueError("Model contains no static_obstacle* geometry")
+    return geom_ids
+
+
 def _minimum_h(
     model: mujoco.MjModel,
     data: mujoco.MjData,
@@ -268,6 +277,7 @@ def _minimum_h_with_pair(
 ) -> tuple[float, tuple[int, int] | None]:
     minimum = np.inf
     minimum_pair = None
+    obstacle_geom_ids = _obstacle_geom_ids(model)
     for link_index, (endpoints, template) in enumerate(
         zip(_link_endpoints(model, data), sphere_templates)
     ):
@@ -276,10 +286,18 @@ def _minimum_h_with_pair(
             zip(template.offsets, template.radii)
         ):
             center = first + offset * (second - first)
-            value = _obstacle_barrier(model, data, center, radius, safety_distance)
-            if value < minimum:
-                minimum = value
-                minimum_pair = (link_index, sphere_index)
+            for geom_id in obstacle_geom_ids:
+                value = _obstacle_barrier(
+                    model,
+                    data,
+                    geom_id,
+                    center,
+                    radius,
+                    safety_distance,
+                )
+                if value < minimum:
+                    minimum = value
+                    minimum_pair = (link_index, sphere_index)
     return float(minimum), minimum_pair
 
 

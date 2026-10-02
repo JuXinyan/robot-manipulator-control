@@ -540,7 +540,7 @@ InverseDynamicsQpResult InverseDynamicsQpController::computeControl(
     const Eigen::VectorXd fallback_gradient =
         kSafetyFallbackBrakingGain * joint_velocity;
     const QpSolveAttempt fallback_attempt = solveAndCheck(
-        qp_solver_,
+        fallback_qp_solver_,
         fallback_hessian,
         fallback_gradient,
         constraint_matrix,

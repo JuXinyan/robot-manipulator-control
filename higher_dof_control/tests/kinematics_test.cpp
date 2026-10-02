@@ -184,22 +184,15 @@ int main(int argc, const char** argv) {
 
   Eigen::VectorXd q_home(joint_count);
   q_home << 0, 0, 0, -1.57079, 0, 1.57079, -0.7853;
-  // std::cout << "Initial joint positions: " << q_home.transpose() << std::endl;
-
   // Set initial position as home position
   robot.setPosition(q_home);
 
   // ====================================================================
   // Test FK
   Eigen::Matrix4d T_fk = robot.evaluateKinematics(q_home).T_ee;
-  // std::cout << "FK ee position:\n"
-  //       << T_fk.block<3, 1>(0, 3) << '\n';
-
   mj_forward(m, d);
   Eigen::Vector3d eePos = robot.eePosition();
   Eigen::Matrix3d eeOrient = robot.eeOrientation();
-  // std::cout << "MuJoCo ee position:\n"
-  //     << eePos << '\n';
   std::cout << "FK position max error: "
             << (T_fk.block<3, 1>(0, 3) - eePos).cwiseAbs().maxCoeff()
             << '\n'
@@ -211,9 +204,6 @@ int main(int argc, const char** argv) {
   // Test Position Jacobian
   const Eigen::MatrixXd cartesian_jacob =
     robot.evaluateKinematics(q_home).cartesian_jacobian;
-
-// std::cout << "Computed Cartesian Jacobian:\n"
-//           << cartesian_jacob << '\n';
 
   // MuJoCo Cartesian Jacobian
   mj_forward(m, d);
@@ -256,8 +246,6 @@ int main(int argc, const char** argv) {
   mujoco_cartesian_jacobian.topRows<3>() = mujoco_jacr;
   mujoco_cartesian_jacobian.bottomRows<3>() = mujoco_jacp;
 
-  // std::cout << "MuJoCo Cartesian Jacobian:\n"
-  //           << mujoco_cartesian_jacobian << '\n';
   std::cout << "Cartesian Jacobian max error: "
           << (cartesian_jacob - mujoco_cartesian_jacobian).cwiseAbs().maxCoeff()
           << '\n';
@@ -278,7 +266,6 @@ int main(int argc, const char** argv) {
       const Eigen::VectorXd q_curr = robot.q();
       const Eigen::VectorXd q_bias_compensation = robot.biasCompensation();
 
-      // TODO Change to last xx points before shut down
       if (plot_point < mjMAXLINEPNT){
         for (Eigen::Index i = 0; i < joint_count; ++i){
             fig.linedata[i][2 * plot_point] = d->time;
@@ -291,12 +278,8 @@ int main(int argc, const char** argv) {
                                       + kd.cwiseProduct(qvel_ref - robot.dq())
                                       + robot.biasCompensation();
       robot.setTorque(torque);
-      // std::cout << torque.transpose() << '\n';
-
       mj_step2(m, d);
     }
-    // std::cout << (q_home - robot.q()).transpose() << '\n';
-    // std::cout << robot.biasCompensation().transpose() << '\n';
 
     // get framebuffer viewport
     mjrRect viewport = {0, 0, 0, 0};

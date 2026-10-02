@@ -89,7 +89,6 @@ struct ControlStepLogSample {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
-    double residual_compensation_gated = 0.0;
     double measured_residual_norm_nm = std::numeric_limits<double>::quiet_NaN();
     double applied_residual_norm_nm = 0.0;
     double minimum_evaluated_clearance_m =
@@ -100,13 +99,23 @@ struct ControlStepLogSample {
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_phi2_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_obstacle_index =
+        std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_link_index =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_obstacle_index =
+        std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_psi1_link_index =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_psi1_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_obstacle_index =
         std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;
@@ -136,7 +145,6 @@ struct ControlStepProfiling {
     double numerical_link_point_slow_path_count = 0.0;
     double numerical_link_point_fallback_count = 0.0;
     double fallback_activated = 0.0;
-    double residual_compensation_gated = 0.0;
 };
 
 struct HocbfStepMetrics {
@@ -154,13 +162,23 @@ struct HocbfStepMetrics {
         std::numeric_limits<double>::quiet_NaN();
     double minimum_hocbf_phi2_m_s2 =
         std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_link_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_clearance_obstacle_index =
+        std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_link_index =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_sphere_index =
         std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_obstacle_index =
+        std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_psi1_link_index =
         std::numeric_limits<double>::quiet_NaN();
     double critical_hocbf_psi1_sphere_index =
+        std::numeric_limits<double>::quiet_NaN();
+    double critical_hocbf_psi1_obstacle_index =
         std::numeric_limits<double>::quiet_NaN();
     std::array<double, kHOCBFLinkCount> hocbf_h_m_by_link;
     std::array<double, kHOCBFLinkCount> hocbf_psi1_m_s_by_link;

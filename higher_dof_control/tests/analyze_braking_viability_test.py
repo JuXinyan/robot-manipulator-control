@@ -18,6 +18,29 @@ SPEC.loader.exec_module(MODULE)
 
 
 class BrakingViabilityAnalysisTest(unittest.TestCase):
+    def test_enumerates_all_static_obstacles(self) -> None:
+        model = MODULE.mujoco.MjModel.from_xml_string(
+            """
+            <mujoco>
+              <worldbody>
+                <geom name="floor" type="plane" size="1 1 0.1"/>
+                <geom name="static_obstacle_wrist_geom" type="sphere" size="0.03"/>
+                <geom name="static_obstacle_elbow_geom" type="sphere" size="0.02"/>
+              </worldbody>
+            </mujoco>
+            """
+        )
+        names = {
+            MODULE.mujoco.mj_id2name(
+                model, MODULE.mujoco.mjtObj.mjOBJ_GEOM, geom_id
+            )
+            for geom_id in MODULE._obstacle_geom_ids(model)
+        }
+        self.assertEqual(
+            names,
+            {"static_obstacle_wrist_geom", "static_obstacle_elbow_geom"},
+        )
+
     def test_selects_psi1_and_h_events(self) -> None:
         data = pd.DataFrame(
             {

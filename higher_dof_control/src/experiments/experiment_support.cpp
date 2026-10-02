@@ -277,19 +277,28 @@ void ExperimentLog::beginControlStep(
     sample.numerical_link_point_fallback_count =
         profiling.numerical_link_point_fallback_count;
     sample.fallback_activated = profiling.fallback_activated;
-    sample.residual_compensation_gated = profiling.residual_compensation_gated;
     sample.minimum_evaluated_clearance_m =
         hocbf_metrics.minimum_evaluated_clearance_m;
     sample.minimum_hocbf_h_m = hocbf_metrics.minimum_hocbf_h_m;
     sample.minimum_hocbf_psi1_m_s = hocbf_metrics.minimum_hocbf_psi1_m_s;
     sample.minimum_hocbf_phi2_m_s2 = hocbf_metrics.minimum_hocbf_phi2_m_s2;
+    sample.critical_clearance_link_index =
+        hocbf_metrics.critical_clearance_link_index;
+    sample.critical_clearance_sphere_index =
+        hocbf_metrics.critical_clearance_sphere_index;
+    sample.critical_clearance_obstacle_index =
+        hocbf_metrics.critical_clearance_obstacle_index;
     sample.critical_hocbf_link_index = hocbf_metrics.critical_hocbf_link_index;
     sample.critical_hocbf_sphere_index =
         hocbf_metrics.critical_hocbf_sphere_index;
+    sample.critical_hocbf_obstacle_index =
+        hocbf_metrics.critical_hocbf_obstacle_index;
     sample.critical_hocbf_psi1_link_index =
         hocbf_metrics.critical_hocbf_psi1_link_index;
     sample.critical_hocbf_psi1_sphere_index =
         hocbf_metrics.critical_hocbf_psi1_sphere_index;
+    sample.critical_hocbf_psi1_obstacle_index =
+        hocbf_metrics.critical_hocbf_psi1_obstacle_index;
     sample.hocbf_h_m_by_link = hocbf_metrics.hocbf_h_m_by_link;
     sample.hocbf_psi1_m_s_by_link = hocbf_metrics.hocbf_psi1_m_s_by_link;
     sample.hocbf_phi2_commanded_m_s2_by_link =
@@ -650,16 +659,20 @@ void ExperimentLog::writeCsv() const
            << ",numerical_link_point_slow_path_count"
            << ",numerical_link_point_fallback_count"
            << ",fallback_activated"
-           << ",residual_compensation_gated"
            << ",measured_residual_norm_nm,applied_residual_norm_nm"
            << ",minimum_evaluated_clearance_m"
            << ",minimum_hocbf_h_m"
            << ",minimum_hocbf_psi1_m_s"
            << ",minimum_hocbf_phi2_m_s2"
+           << ",critical_clearance_link_index"
+           << ",critical_clearance_sphere_index"
+           << ",critical_clearance_obstacle_index"
            << ",critical_hocbf_link_index"
            << ",critical_hocbf_sphere_index"
+           << ",critical_hocbf_obstacle_index"
            << ",critical_hocbf_psi1_link_index"
-           << ",critical_hocbf_psi1_sphere_index";
+           << ",critical_hocbf_psi1_sphere_index"
+           << ",critical_hocbf_psi1_obstacle_index";
     for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
         output << ",hocbf_h_link" << link + 1 << "_m"
                << ",hocbf_psi1_link" << link + 1 << "_m_s"
@@ -702,17 +715,21 @@ void ExperimentLog::writeCsv() const
                << ',' << sample.numerical_link_point_slow_path_count
                << ',' << sample.numerical_link_point_fallback_count
                << ',' << sample.fallback_activated
-               << ',' << sample.residual_compensation_gated
                << ',' << sample.measured_residual_norm_nm
                << ',' << sample.applied_residual_norm_nm
                << ',' << sample.minimum_evaluated_clearance_m
                << ',' << sample.minimum_hocbf_h_m
                << ',' << sample.minimum_hocbf_psi1_m_s
                << ',' << sample.minimum_hocbf_phi2_m_s2
+               << ',' << sample.critical_clearance_link_index
+               << ',' << sample.critical_clearance_sphere_index
+               << ',' << sample.critical_clearance_obstacle_index
                << ',' << sample.critical_hocbf_link_index;
         output << ',' << sample.critical_hocbf_sphere_index;
+        output << ',' << sample.critical_hocbf_obstacle_index;
         output << ',' << sample.critical_hocbf_psi1_link_index
-               << ',' << sample.critical_hocbf_psi1_sphere_index;
+               << ',' << sample.critical_hocbf_psi1_sphere_index
+               << ',' << sample.critical_hocbf_psi1_obstacle_index;
         for (std::size_t link = 0; link < kHOCBFLinkCount; ++link) {
             output << ',' << sample.hocbf_h_m_by_link[link]
                    << ',' << sample.hocbf_psi1_m_s_by_link[link]

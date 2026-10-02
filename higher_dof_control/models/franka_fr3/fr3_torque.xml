@@ -1,3 +1,7 @@
+<!--
+  Derived from MuJoCo Menagerie's Apache-2.0 FR3 model.
+  Modified by JuXinyan in 2026 to provide direct torque actuators.
+-->
 <mujoco model="fr3">
   <compiler angle="radian" meshdir="assets"/>
 

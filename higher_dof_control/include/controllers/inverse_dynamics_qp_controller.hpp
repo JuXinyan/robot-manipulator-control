@@ -95,6 +95,7 @@ private:
     Eigen::Index additional_constraint_capacity_;
     std::size_t fallback_activation_count_ = 0;
     math::qp::OsqpSolver qp_solver_;
+    math::qp::OsqpSolver fallback_qp_solver_;
 };
 
 }// namespace controllers

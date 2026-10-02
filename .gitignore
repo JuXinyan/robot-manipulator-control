@@ -72,13 +72,13 @@ Testing/
 __pycache__/
 *.py[cod]
 
-# add
+# IDE-generated build directories
 cmake-build-*/
 .vscode/
 .idea/
 
-*.log
 *.csv
+!docs/media/hocbf/hocbf_ablation_summary.csv
 
 # Generated simulation output
 results/

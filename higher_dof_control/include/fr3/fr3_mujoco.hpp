@@ -96,7 +96,8 @@ public:
     // Mujoco interface (used to validate)
     Eigen::Vector3d eePosition() const; 
     Eigen::Matrix3d eeOrientation() const;
-    math::collision::ObstacleGeometry obstacleGeometry() const;
+    std::vector<math::collision::ObstacleGeometry> obstacleGeometries() const;
+    std::size_t obstacleCount() const;
     std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints() const;
     std::array<LinkCapsuleEndpoints, kDof> linkCapsuleEndpoints(
         const JointVector& joint_pos
@@ -173,7 +174,7 @@ private:
     std::array<int, kDof> actuator_ids_;
     std::array<int, kDof> link_body_ids_;
     int ee_site_id_;
-    int obstacle_geom_id_;
+    std::vector<int> obstacle_geom_ids_;
     std::array<int, kDof> qpos_adr_;
     std::array<int, kDof> dof_adr_;
     

@@ -1,190 +1,239 @@
-# robot-manipulator-control
+# Robot Manipulator Control
 
-A C++/MuJoCo learning project to build a reusable robot manipulator control stack, starting from a minimal 2-DOF validation sandbox and extending to a higher-DOF manipulator.
+A C++20 FR3 research stack for constrained Cartesian control and whole-arm obstacle avoidance in MuJoCo.
 
-The 2-DOF validation sandbox was developed with MuJoCo 3.7.0, while the higher-DOF FR3 project uses MuJoCo 3.11.0.
+**PoE kinematics → Cartesian control → constrained QP → HOCBF safety → experiments**
 
-## Table of Contents
-- [Project Structure](#project-structure)
-- [1. Two-DOF Robot Arm Validation and Simple Control](#1-two-dof-robot-arm-validation-and-simple-control)
-  - [1.1 Overview and Setup](#11-overview-and-setup)
-  - [1.2 Validation](#12-validation)
-    - [1.2.1 Forward Kinematics](#121-forward-kinematics)
-    - [1.2.2 Jacobian](#122-jacobian)
-    - [1.2.3 Dynamics Validation](#123-dynamics-validation-partial)
-  - [1.3 Task-Space PD Control](#13-task-space-pd-control)
-- [2. Higher-DOF Manipulator Control](#2-higher-dof-manipulator-control)
-  - [2.1 Overview and Setup](#21-overview-and-setup)
+| Stage | Implementation |
+|---|---|
+| PoE | SE(3) exponentials, adjoints, spatial/geometric Jacobians, analytical $\dot J$ |
+| Cartesian control | 6D impedance tracking and damped nullspace joint centering |
+| QP | Acceleration-level inverse dynamics with joint and torque limits |
+| HOCBF | Relative-degree-2 clearance constraints over conservative whole-arm geometry |
+| Experiments | Interactive/headless ablations, structured logs, plots, and offscreen video replay |
 
-## Project Structure
+> [!NOTE]
+> This branch targets MuJoCo simulation. It does not contain an FR3 hardware driver, and the HOCBF implementation is not an unconditional collision-free guarantee.
+
+## HOCBF obstacle-avoidance showcase
+
+The showcase tracks the same rotated elliptical arc with two static obstacles: one crosses the distal forearm/wrist sweep and one sits near the proximal upper-arm/elbow swept volume. Every link is represented by a conservative union of collision spheres; constraints are not limited to the end effector.
+
+The checked-in result uses `dual_sphere_showcase_scene.xml`. The separate
+`dual_sphere_scene.xml` and `dual_sphere_scene_ideal.xml` files remain free for
+interactive obstacle-position tuning without changing the reproducible media.
+
+![Baseline QP and QP plus HOCBF comparison](docs/media/hocbf/baseline_vs_hocbf.gif)
+
+[Baseline QP video](docs/media/hocbf/baseline_qp.mp4) · [QP + HOCBF video](docs/media/hocbf/hocbf_qp.mp4) · [side-by-side video](docs/media/hocbf/baseline_vs_hocbf.mp4)
+
+The checked-in showcase run uses a 20 mm safety distance and produces:
+
+| Controller | Position RMSE | Minimum clearance | Fallbacks |
+|---|---:|---:|---:|
+| Baseline inverse-dynamics QP | 37.7 mm | **−4.8 mm** | 0 |
+| Inverse-dynamics QP + HOCBF | 44.6 mm | **29.5 mm** | 0 |
+
+The baseline intersects the distal obstacle approximation. With HOCBF constraints enabled, the optimizer changes the redundant joint configuration while retaining the Cartesian task and keeps the measured clearance above the configured margin. These numbers describe this deterministic simulation scenario, not a formal safety certificate.
+
+![Cartesian tracking comparison](docs/media/hocbf/hocbf_ablation_task_performance.png)
+
+![Clearance and HOCBF diagnostics](docs/media/hocbf/hocbf_ablation_safety.png)
+
+### Ellipse-arc + central pillar
+
+The original capsule-pillar experiment remains available as a separate
+scenario. The FR3 traverses the configured ellipse arc to one endpoint and
+then reverses along the same arc. This preserves the original 120°/s
+trajectory and central capsule placement while keeping the dual-sphere
+whole-arm showcase independent.
+
+![Ellipse-arc pillar avoidance](docs/media/hocbf/ellipse_pillar/baseline_vs_hocbf.gif)
+
+[Baseline pillar video](docs/media/hocbf/ellipse_pillar/baseline_qp.mp4) · [HOCBF pillar video](docs/media/hocbf/ellipse_pillar/hocbf_qp.mp4) · [side-by-side pillar video](docs/media/hocbf/ellipse_pillar/baseline_vs_hocbf.mp4)
+
+The pillar recording uses a fixed camera looking along the horizontal
+$y=x$ direction with a modest top-down elevation.
+
+## Quick start
+
+Requirements: MuJoCo **3.11.0**, Eigen3, GLFW, OSQP, OsqpEigen, CMake 3.16+, and a C++20 compiler. CMake searches `$HOME/libraries/osqp/install` and `$HOME/libraries/osqp-eigen/install`; pass alternate prefixes through `CMAKE_PREFIX_PATH` when needed.
+
+```bash
+cmake -S higher_dof_control -B higher_dof_control/build \
+  -DCMAKE_PREFIX_PATH="$HOME/.mujoco/mujoco-3.11.0"
+cmake --build higher_dof_control/build -j
+
+# Interactive ellipse-arc and central-pillar experiment.
+./higher_dof_control/build/fr3_hocbf_demo
+```
+
+Interactive applications require a working OpenGL display:
+
+```bash
+./higher_dof_control/build/fr3_control
+./higher_dof_control/build/fr3_qp_demo
+./higher_dof_control/build/fr3_hocbf_demo
+```
+
+Logs are written below `higher_dof_control/logs/` and are intentionally ignored by git.
+
+To render the checked-in showcase logs as figures and videos:
+
+```bash
+python3 higher_dof_control/scripts/plot_hocbf_ablation.py \
+  --baseline-csv higher_dof_control/logs/showcase/baseline_inverse_dynamics_qp.csv \
+  --hocbf-csv higher_dof_control/logs/showcase/inverse_dynamics_qp_hocbf.csv \
+  --output-dir docs/media/hocbf --analysis-start 0 --no-show
+
+MUJOCO_GL=egl python3 higher_dof_control/scripts/render_hocbf_showcase.py
+
+MUJOCO_GL=egl python3 higher_dof_control/scripts/render_hocbf_showcase.py \
+  --log-dir higher_dof_control/logs/ellipse_showcase \
+  --model higher_dof_control/models/franka_fr3/obstacle_scene.xml \
+  --output-dir docs/media/hocbf/ellipse_pillar \
+  --camera-azimuth 45 --camera-elevation -28 --camera-distance 1.65
+```
+
+The plotting scripts require NumPy, pandas, Matplotlib, and the MuJoCo Python package. Video generation additionally requires an EGL-capable MuJoCo installation and `ffmpeg` on `PATH`.
+
+## Architecture
+
+The control mathematics remain independent of MuJoCo:
+
 ```text
-robot-manipulator-control/
-├── two_dof_validation/
-│   ├── models/
-│   │   └── arm2dof.xml
-│   ├── include/
-│   │   └── trajectory.hpp
-│   ├── src/
-│   │   ├── arm2dof.cpp
-│   │   └── trajectory.cpp
-│   └── CMakeLists.txt
-│
-└── higher_dof_control/        # 7-DOF FR3 control
-    ├── app/
-    │   ├── main.cpp
-    │   └── redundancy_demo.cpp
-    │
-    ├── include/
-    │   ├── fr3/                # FR3 interfaces and controllers
-    │   ├── math/               # Lie group utilities
-    │   └── ellipse_trajectory.hpp
-    │
-    ├── src/
-    │   ├── fr3/                # FR3 implementations
-    │   └── ellipse_trajectory.cpp
-    │
-    ├── tests/
-    │   ├── kinematics_test.cpp
-    │   └── redundancy_test.cpp
-    │
-    ├── scripts/                # Offline plotting utilities
-    │
-    ├── models/                 # FR3 MuJoCo models and assets
-    │
-    └── CMakeLists.txt
+app/                         executable configuration and mode selection
+  └─ experiments/            trajectories, controllers, lifecycle, logs
+       ├─ simulation/         viewer and mj_step1/mj_step2 loops
+       ├─ fr3/                MuJoCo state, dynamics, and model adapter
+       └─ robot_control_core  tasks, QP, HOCBF, geometry, diagnostics
+                              (Eigen + OsqpEigen; no MuJoCo dependency)
 ```
 
-## 1. Two-DOF Robot Arm Validation and Simple Control
-This 2-DOF model is used as a compact C++/MuJoCo learning and validation sandbox. 
+CMake exposes five libraries: `robot_control_core`, `mujoco_adapter_fr3`, `mujoco_viewer`, `simulation_runner`, and `experiment_support`. Scenario parameters belong in applications and experiments; reusable controller and geometry logic belongs in the core.
 
-The main goals are to verify basic manipulator kinematics and dynamics, become familiar with MuJoCo's low-level C API, and implement a minimal task-space control loop.
+## Mathematical model
 
-**Running procedure:**
-```bash
-cd two_dof_validation/
-cmake -S . -B build
-cmake --build build
-./build/arm2dof
-```
+### Product-of-Exponentials kinematics
 
-### 1.1 Overview and Setup
-Built a simple 2-DOF planar robot arm in MuJoCo. 
+At the zero configuration, the adapter constructs the revolute screw axes
 
-**Goals**
-- Validate FK, Jacobian, and basic dynamics.
-- Implement Cartesian task-space PD tracking with gravity feedforward.
-- Become familiar with MuJoCo's low-level C API.
+$$
+S_i=\begin{bmatrix}\omega_i & -\omega_i\times r_i\end{bmatrix}^{\!T},
+$$
 
+and evaluates the end-effector pose as
 
-**Model:**
-- Model file: `models/arm2dof.xml`.
-- The model is built by modifying [jax-double-pendulum model](https://github.com/tud-phi/ics-pa-sv/tree/main/jax_double_pendulum) used in [TU Delft RO47021 project](https://github.com/tud-phi/ics-pa-sv/tree/main) with rules [MuJoCo: XML reference](https://docs.mujoco.cn/en/stable/XMLreference.html#body-geom-fromto).
-- Both joints are revolute joints (`hinge` in MuJoCo) around the z-axis.
-- Joint state: Joint positions can be changed through `d->qpos` in `src/arm2dof.cpp` file.
+$$
+T(q)=e^{[S_1]q_1}e^{[S_2]q_2}\cdots e^{[S_7]q_7}M.
+$$
 
-**C++ source**
-- `src/arm2dof.cpp` is based on MuJoCo's [`basic.cc`](https://github.com/google-deepmind/mujoco/blob/main/sample/basic.cc) example.
-- Two changes were needed:
-    - The model is loaded directly from `models/arm2dof.xml`, so the original command-line model loading code was removed.
-    - For MuJoCo 3.7.0, `mjv_moveCamera()` also needs `&scn` before `&cam`.
-- The GLFW mouse, keyboard, camera, and rendering code from `basic.cc` is kept for simple visualization.
+The repository implements SO(3)/SE(3) exponentials, adjoint propagation, the spatial and end-effector point Jacobians, and $\dot J(q,\dot q)$. Cartesian vectors use
 
-**MuJoCo path**
-- The local MuJoCo path is set manually in `CMakeLists.txt`.
-    ```cmake
-    set(MUJOCO_DIR "$ENV{HOME}/.mujoco/mujoco-3.7.0")
-    ```
+$$
+J=\begin{bmatrix}J_\omega\\J_v\end{bmatrix}
+\quad\text{(angular rows first, linear rows second).}
+$$
 
-### 1.2 Validation
-#### 1.2.1 Forward Kinematics
-Validation: Compare the analytical FK result with MuJoCo `site_xpos`.
+MuJoCo supplies state and dynamics quantities; the operational Jacobian used by the controller is independently implemented rather than obtained from MuJoCo's Jacobian API.
 
-- Analytical FK
-    - Read the current joint angles $\theta_1, \theta_2$ from `d->qpos`.
-    - Compute the end-effector $(x,y)$ position using the analytical FK of the 2-DOF planar arm.
+### Cartesian control and redundancy
 
-    ```math
-    x = L_1 \cos{\theta_1} + L_2 \cos{\theta_1 + \theta_2}\\
-    y = L_1 \sin{\theta_1} + L_2 \sin{\theta_1 + \theta_2}
-    ```
+The 6D task combines translational error with the rotation-matrix error
 
-- MuJoCo reference
-    - After `mj_step()`, some derived quantities may not yet be synchronized with the latest qpos.
-    - Call `mj_forward(m, d)` to recompute the derived quantities from the current state.
-    - Read the MuJoCo-computed world-frame end-effector position from `d->site_xpos`.
+$$
+e_R=\operatorname{vee}\!\left(\frac{R_dR^T-RR_d^T}{2}\right).
+$$
 
-#### 1.2.2 Jacobian
-- Analytical Jacobian
-    - Take partial derivative manually for the end-effector's position and store in a `Eigen::Matrix2d`.
-- MuJoCo reference
-    - Use API function 
-        ```c++
-        mj_jacSite(m, d, mjtNum* jacp, mjtNum* jacr, site_id)
-        ```
-        to calculate jacobian directly. 
-    - Before previous step, create a storage area (here we use a vector whose size is `3 * n->nv`) to store `jacp` (position jacobian), then pass its pointer to `mj_jacSite`.
+The impedance controller maps this task through $J^T$ and adds MuJoCo bias compensation. Redundant motion uses a normalized joint-centering objective projected with a damped least-squares pseudoinverse. Damping improves conditioning near singular configurations, although the resulting projector is not an exact orthogonal nullspace projector.
 
-#### 1.2.3 Dynamics Validation (partial)
-P.s. $\dot{q}$ is set to 0 as MuJoCo doesn't have direct gravity torque calculation method.
-- Analytical Dynamics
-    - Computational Dynamics
+### Constrained inverse-dynamics QP
 
-      ```math
-      \tau_{g1} = m_1 g l_{c1}\cos\theta_1 + m_2 g \left( l_1\cos\theta_1 + l_{c2}\cos(\theta_1+\theta_2) \right)\\
-      \tau_{g2} = m_2 g l_{c2}\cos(\theta_1+\theta_2)
-      ```
+The optimization variable is $z=\ddot q\in\mathbb{R}^7$. From
 
-- MuJoCo `qfrc_bias`
-    - As we set $\dot{q}=0$, the velocity-dependent bias terms vanish, the `qfrc_bias` in MuJoCo `mjData` can represent corresponding gravitational torque.
+$$
+\ddot x=J\ddot q+\dot J\dot q,
+\qquad
+b=\ddot x_d+K_pe+K_d\dot e-\dot J\dot q,
+$$
 
-### 1.3 Task-Space PD Control
-Referenced [ellipse trajectory](https://github.com/tud-phi/ics-pa-sv/tree/main/jax_double_pendulum/motion_planning) and [gravity compensation & PD control](https://github.com/tud-phi/ics-pa-sv/blob/main/assignment/problem_2/task_2a-2_pd_plus_gravity_compensation_control.ipynb) in [TU Delft RO47021 project](https://github.com/tud-phi/ics-pa-sv/tree/main).
-- End-effector Reference PD Control
+the controller solves
 
-    ```math
-    \dot{p} = J(q) \dot{q}\\
-    F_{\text{fb}} = K_p (p_{\text{ref}} - p_{\text{ee}}) + K_d (\dot{p_{\text{ref}}} - \dot{p_{\text{ee}}} )\\
-    \tau_{\text{fb}} = J^T F_{\text{fb}} 
-    ```
+$$
+\min_{\ddot q}\;
+\frac12\lVert J\ddot q-b\rVert_W^2
++\frac{\lambda_q}{2}\lVert\ddot q-\ddot q_{\mathrm{pref}}\rVert^2.
+$$
 
-    Note: Distinguish difference with torque and force, Joint-space and Cartesian-space.
-- Gravity Feedforward Compensation: same as Dynamics Validation part.
-- Total Control Input:
+Hard constraints combine acceleration limits, one-step position/velocity feasibility, braking viability near joint limits, torque limits through $\tau=M\ddot q+h+\hat\tau_{\mathrm{res}}$, and optional HOCBF inequalities.
 
-  ```math
-  \tau_{\text{cmd}} = \tau_{\text{fb}} + g(q)
-  ```
+The nominal and safety-fallback objectives use separate warm-started OSQP instances so a failed nominal solve cannot pollute the fallback solver state. A solution is accepted only after a $10^{-5}$ post-solve constraint check. The fallback retains all hard constraints and replaces tracking with a braking objective; failure of both QPs returns a controlled zero command.
 
-## 2. Higher-DOF Manipulator Control
+### Whole-arm geometry and HOCBF
 
-This part uses the Franka Research 3 (FR3) model from MuJoCo Menagerie and is developed with MuJoCo 3.11.0.
+Each link capsule is covered by spheres with at most 80 mm centerline spacing. For spacing $\Delta s$, each sphere is conservatively inflated to
 
-**Environment**
-- MuJoCo 3.11.0
-- Eigen3
-- GLFW
-- C++20
+$$
+r_s=\sqrt{r_{\mathrm{capsule}}^2+(\Delta s/2)^2}.
+$$
 
-**Running procedure:**
-```bash
-cd higher_dof_control/
-cmake -S . -B build \
-    -DCMAKE_PREFIX_PATH="$HOME/.mujoco/mujoco-3.11.0"
-cmake --build build
-./build/fr3_control
-./build/fr3_redundancy_demo
-./build/fr3_qp_demo
-./build/fr3_hocbf_demo
-```
+The adapter enumerates every MuJoCo geometry named `static_obstacle*`. Each active link-sphere/obstacle pair can contribute one constraint. The geometry layer supports sphere, capsule, oriented-box, and plane obstacles, with signed clearance, closest points, gradients, and local second-order derivatives.
 
-### 2.1 Overview and Setup
+For $h(q)$ equal to clearance minus the safety distance,
 
-**Robot model:** 
+$$
+\dot h=\nabla_qh\,\dot q,
+\qquad
+\ddot h=\nabla_qh\,\ddot q+d_h(q,\dot q).
+$$
 
-Franka Research 3 (FR3), 7-DOF serial manipulator. See [FR3 Kinematic Configuration](https://frankarobotics.github.io/docs/robot_specifications.html#kinematic-configuration).
+With $\psi_1=\dot h+k_1h$, the relative-degree-2 condition
 
-**Inspect the model with MuJoCo `simulate`:**
-```bash
-~/.mujoco/mujoco-3.11.0/bin/simulate
-```
-Then drag the desired `.xml` file into the `simulate` window.
+$$
+\phi_2=\nabla_qh\,\ddot q+d_h+(k_1+k_2)\dot h+k_1k_2h\ge0
+$$
+
+enters the QP as
+
+$$
+-\nabla_qh\,\ddot q\le d_h+(k_1+k_2)\dot h+k_1k_2h.
+$$
+
+Broad-phase and activation thresholds limit the active set. Residual-torque compensation is filtered and, when enabled, remains independent of geometric clearance; it is applied once to the nominal inverse-dynamics torque while the QP accounts for it in the torque bounds.
+
+## Executables
+
+Paths below are relative to `higher_dof_control/build/`.
+
+| Executable | Purpose | Modes |
+|---|---|---|
+| `fr3_control` | 6D Cartesian impedance tracking | interactive |
+| `fr3_redundancy_demo` | DLS nullspace joint centering | interactive |
+| `fr3_qp_demo` | impedance versus constrained inverse-dynamics QP | default/`--analysis`, `--analysis-headless`, `--ci` |
+| `fr3_hocbf_demo` | baseline, residual, and HOCBF ablations | default/`--analysis`, `--dual-sphere`, `--analysis-headless`, `--ci` |
+| `fr3_cartesian_pd_tuning` | headless gain/scenario evaluation | `--help` for options |
+
+No flag is equivalent to interactive `--analysis` and loads the ellipse-arc
+central-pillar scene. `--dual-sphere` runs the tunable dual-sphere scene with
+the viewer. The explicit `--analysis-headless` mode records detailed data
+without a viewer, while `--ci` writes compact summary logs.
+
+## Logs and validation
+
+Analysis logs include Cartesian errors, joint states, commanded/measured accelerations and torques, solver success and fallback activation, nominal/fallback timings, minimum clearance, active link/sphere counts, per-link $h$, $\psi_1$, $\phi_2$, maximum HOCBF inequality violation, and residual-compensation state.
+
+Standalone validation programs cover trajectory derivatives, FR3 kinematics against MuJoCo, HOCBF sign conventions, conservative sphere coverage, clearance derivatives, QP fallback behavior, and offline analysis contracts. They live under `higher_dof_control/tests/`, but are currently not registered with CMake or CTest; some are exploratory diagnostics rather than assertion-based unit tests.
+
+## Scope
+
+- The backend is MuJoCo simulation; there is no real-time hardware transport or certified FR3 safety interface.
+- Discrete-time HOCBF behavior depends on control period, model accuracy, geometry, activation thresholds, and QP feasibility.
+- Collision spheres conservatively approximate the links; they are not exact mesh collision detection.
+- Residual compensation is a lumped model correction, not contact estimation or a hardware safety mechanism.
+- Safety has priority over tracking: lower Cartesian RMSE does not outweigh violating the configured HOCBF safe set ($h < 0$).
+
+## Attribution and license
+
+The FR3 assets are modified derivatives of the Franka Research 3 model from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/franka_fr3). Upstream Apache-2.0/BSD notices remain with the model, and modified XML files identify the local changes. The viewer retains the upstream MuJoCo sample notice.
+
+Project-authored code is released under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the model's [license file](higher_dof_control/models/franka_fr3/LICENSE) for third-party terms.

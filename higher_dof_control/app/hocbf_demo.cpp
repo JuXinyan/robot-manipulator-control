@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <numbers>
 #include <string_view>
 
 #include <Eigen/Dense>
@@ -16,23 +17,52 @@
 namespace {
 
 enum class AblationGroup {
-    BaselineQp,
-    BaselineQpResidualOff,
-    BaselineQpResidualOn,
-    QpHocbf
+    HocbfQpResidualOff,
+    HocbfQpResidualOn,
+    BaselineQpResidualOff
 };
+
+void configurePillarTrajectory(
+    experiments::HocbfExperimentConfig& config
+)
+{
+    // Original ellipse + central-pillar trajectory. Keep unchanged.
+    config.trajectory_type = experiments::HocbfTrajectoryType::EllipseArc;
+    config.ellipse_arc_axes_length = Eigen::Vector2d(0.23, 0.25);
+    config.ellipse_arc_center_shift = Eigen::Vector3d(-0.21, -0.01, 0.02);
+    config.ellipse_arc_rotation_degrees =
+        Eigen::Vector3d(10.0, -10.0, -30.0);
+    config.ellipse_arc_angular_speed =
+        120.0 / 180.0 * std::numbers::pi;
+    config.ellipse_arc_start_angle = -0.7 * std::numbers::pi;
+    config.ellipse_arc_end_angle = 0.37 * std::numbers::pi;
+}
+
+void configureDualSphereTrajectory(
+    experiments::HocbfExperimentConfig& config
+)
+{
+    // Edit this block to design the dual-sphere trajectory independently.
+    config.trajectory_type = experiments::HocbfTrajectoryType::EllipseArc;
+    config.ellipse_arc_axes_length = Eigen::Vector2d(0.33, 0.3);
+    config.ellipse_arc_center_shift = Eigen::Vector3d(-0.31, -0.06, 0.02);
+    config.ellipse_arc_rotation_degrees =
+        Eigen::Vector3d(90.0, -20.0, -30.0);
+    config.ellipse_arc_angular_speed =
+        70.0 / 180.0 * std::numbers::pi;
+    config.ellipse_arc_start_angle = -0.7 * std::numbers::pi;
+    config.ellipse_arc_end_angle = 0.37 * std::numbers::pi;
+}
 
 std::string_view groupName(const AblationGroup group)
 {
     switch (group) {
-    case AblationGroup::BaselineQp:
-        return "baseline inverse-dynamics QP";
+    case AblationGroup::HocbfQpResidualOff:
+        return "HOCBF QP residual compensation off";
+    case AblationGroup::HocbfQpResidualOn:
+        return "HOCBF QP residual compensation on";
     case AblationGroup::BaselineQpResidualOff:
         return "baseline QP residual compensation off";
-    case AblationGroup::BaselineQpResidualOn:
-        return "baseline QP residual compensation on";
-    case AblationGroup::QpHocbf:
-        return "inverse-dynamics QP + HOCBF";
     }
     return "unknown";
 }
@@ -40,14 +70,12 @@ std::string_view groupName(const AblationGroup group)
 std::string_view logFilename(const AblationGroup group)
 {
     switch (group) {
-    case AblationGroup::BaselineQp:
-        return "baseline_inverse_dynamics_qp.csv";
+    case AblationGroup::HocbfQpResidualOff:
+        return "hocbf_qp_residual_off.csv";
+    case AblationGroup::HocbfQpResidualOn:
+        return "hocbf_qp_residual_on.csv";
     case AblationGroup::BaselineQpResidualOff:
         return "baseline_qp_residual_off.csv";
-    case AblationGroup::BaselineQpResidualOn:
-        return "baseline_qp_residual_on.csv";
-    case AblationGroup::QpHocbf:
-        return "inverse_dynamics_qp_hocbf.csv";
     }
     return "unknown.csv";
 }
@@ -58,6 +86,7 @@ int main(int argc, char** argv)
 {
     bool ci_mode = false;
     bool headless = false;
+    bool dual_sphere_mode = false;
     if (argc == 2 && std::string_view(argv[1]) == "--ci") {
         ci_mode = true;
         headless = true;
@@ -66,15 +95,21 @@ int main(int argc, char** argv)
     } else if (argc == 2
                && std::string_view(argv[1]) == "--analysis-headless") {
         headless = true;
+    } else if (argc == 2
+               && std::string_view(argv[1]) == "--dual-sphere") {
+        dual_sphere_mode = true;
     } else if (argc != 1) {
         std::cerr << "Usage: fr3_hocbf_demo "
-                  << "[--analysis|--analysis-headless|--ci]\n";
+                  << "[--analysis|--analysis-headless|--dual-sphere|--ci]\n";
         return EXIT_FAILURE;
     }
 
     const std::filesystem::path project_root = PROJECT_ROOT;
     const std::filesystem::path model_path =
-        project_root / "models" / "franka_fr3" / "obstacle_scene.xml";
+        project_root / "models" / "franka_fr3"
+        / (dual_sphere_mode
+            ? "dual_sphere_scene.xml"
+            : "obstacle_scene.xml");
     char error[1000] = {};
 
     mjModel* model = mj_loadXML(
@@ -121,13 +156,12 @@ int main(int argc, char** argv)
         }
 
         experiments::HocbfExperimentConfig common_config;
-        common_config.trajectory_type =
-            experiments::HocbfTrajectoryType::EllipseArc;
+        if (dual_sphere_mode) {
+            configureDualSphereTrajectory(common_config);
+        } else {
+            configurePillarTrajectory(common_config);
+        }
         common_config.home_configuration.resize(7);
-        // common_config.home_configuration <<
-        //     0.0, 0.0, 0.0,
-        //     -1.57079, 0.0, 1.57079,
-        //     -0.7853;
         common_config.home_configuration <<
             0, -0.785, 0, -2.356, 0, 1.571, 0.785;
         common_config.log_mode = ci_mode
@@ -137,21 +171,20 @@ int main(int argc, char** argv)
 
         constexpr double experiment_duration = 25.0;
         const AblationGroup groups[] = {
-            AblationGroup::BaselineQp,
-            AblationGroup::BaselineQpResidualOff,
-            AblationGroup::BaselineQpResidualOn,
-            AblationGroup::QpHocbf
+            AblationGroup::HocbfQpResidualOff,
+            AblationGroup::HocbfQpResidualOn,
+            AblationGroup::BaselineQpResidualOff
         };
         for (const AblationGroup group : groups) {
             experiments::HocbfExperimentConfig config = common_config;
             config.enable_hocbf_constraints =
-                group == AblationGroup::QpHocbf;
-            if (group == AblationGroup::BaselineQpResidualOff) {
-                config.enable_residual_compensation = false;
-            } else if (group == AblationGroup::BaselineQpResidualOn) {
-                config.enable_residual_compensation = true;
-            }
-            config.log_path = project_root / "logs" / "hocbf"
+                group != AblationGroup::BaselineQpResidualOff;
+            config.enable_residual_compensation =
+                group == AblationGroup::HocbfQpResidualOn;
+            const std::string_view log_directory = dual_sphere_mode
+                ? "dual_sphere"
+                : "hocbf";
+            config.log_path = project_root / "logs" / log_directory
                 / logFilename(group);
             if (ci_mode) {
                 config.log_path = config.log_path.parent_path()

@@ -1,10 +1,14 @@
+<!--
+  Derived from MuJoCo Menagerie's Apache-2.0 FR3 scene.
+  Modified by JuXinyan in 2026 for elliptical pillar-avoidance experiments.
+-->
 <mujoco model="fr3_torque scene">
   <include file="fr3_torque.xml"/>
 
   <visual>
     <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
     <rgba haze="0.15 0.25 0.35 1"/>
-    <global azimuth="120" elevation="-20"/>
+    <global azimuth="0" elevation="-60" offwidth="960" offheight="720"/>
   </visual>
 
   <asset>
@@ -17,20 +21,10 @@
   <worldbody>
     <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
     <geom name="floor" size="0 0 0.05" type="plane" material="groundplane"/>
-    <!-- Change the obstacle Cartesian pos
-    ition with body pos and its size with geom size. -->
-    <!-- <body name="static_obstacle" mocap="true" pos="0.1 -0.26 0.5">
-      <geom name="static_obstacle_geom" type="plane" size="0.5 0.5 0.01"
-        euler="-1.57079632679 0 0" rgba="0.85 0.2 0.1 1"/>
-    </body> -->
-    <body name="static_obstacle" mocap="true" pos="0.08 -0.21 0.65">
-      <geom name="static_obstacle_geom"
-            type="capsule"
-            size="0.03 0.20"
-            rgba="0.85 0.2 0.1 1"/>
+    <!-- Central pillar crossed by the nominal ellipse-arc sweep. -->
+    <body name="static_obstacle_pillar" mocap="true" pos="0.08 -0.21 0.65">
+      <geom name="static_obstacle_pillar_geom"
+            type="capsule" size="0.030 0.20" rgba="0.85 0.20 0.10 1"/>
     </body>
-    <!-- <body name="static_obstacle" pos="0.17 0.22 2.65">
-      <geom name="static_obstacle_geom" type="sphere" size="0.03" rgba="0.85 0.2 0.1 1"/>
-    </body> -->
   </worldbody>
 </mujoco>

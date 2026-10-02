@@ -5,6 +5,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <unsupported/Eigen/MatrixFunctions>
 
@@ -141,7 +142,16 @@ Fr3Mujoco::Fr3Mujoco(const mjModel* model, mjData* data)
     if (ee_site_id_ == -1) {
         throw std::runtime_error("Can't find end-effector site!");
     }
-    obstacle_geom_id_ = mj_name2id(model_, mjOBJ_GEOM, "static_obstacle_geom");
+    obstacle_geom_ids_.clear();
+    for (int geom_id = 0; geom_id < model_->ngeom; ++geom_id) {
+        const char* geom_name = mj_id2name(model_, mjOBJ_GEOM, geom_id);
+        if (
+            geom_name != nullptr
+            && std::string_view(geom_name).starts_with("static_obstacle")
+        ) {
+            obstacle_geom_ids_.push_back(geom_id);
+        }
+    }
 
     zero_config_ = buildZeroConfiguration();
     screw_axes_ = buildScrewAxes();
@@ -252,13 +262,18 @@ Eigen::Matrix3d Fr3Mujoco::eeOrientation()const{
     return ee_orient;
 }
 
-math::collision::ObstacleGeometry Fr3Mujoco::obstacleGeometry() const{
-    if (obstacle_geom_id_ == -1) {
-        throw std::runtime_error("Can't find static obstacle geom!");
+std::vector<math::collision::ObstacleGeometry>
+Fr3Mujoco::obstacleGeometries() const
+{
+    if (obstacle_geom_ids_.empty()) {
+        throw std::runtime_error("Can't find a static obstacle geom!");
     }
 
-    math::collision::GeometryType type;
-    switch (model_->geom_type[obstacle_geom_id_]) {
+    std::vector<math::collision::ObstacleGeometry> geometries;
+    geometries.reserve(obstacle_geom_ids_.size());
+    for (const int obstacle_geom_id : obstacle_geom_ids_) {
+        math::collision::GeometryType type;
+        switch (model_->geom_type[obstacle_geom_id]) {
         case mjGEOM_SPHERE:
             type = math::collision::GeometryType::Sphere;
             break;
@@ -275,26 +290,33 @@ math::collision::ObstacleGeometry Fr3Mujoco::obstacleGeometry() const{
             throw std::runtime_error(
                 "Static obstacle geom must be a sphere, capsule, box, or plane."
             );
+        }
+
+        const Eigen::Vector3d position = Eigen::Map<const Eigen::Vector3d>(
+            data_->geom_xpos + 3 * obstacle_geom_id
+        );
+        const Eigen::Matrix3d orientation = Eigen::Map<
+            const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>
+        >(data_->geom_xmat + 9 * obstacle_geom_id);
+        const Eigen::Vector3d size = Eigen::Map<const Eigen::Vector3d>(
+            model_->geom_size + 3 * obstacle_geom_id
+        );
+
+        math::collision::ObstacleGeometry geometry{
+            type,
+            position,
+            orientation,
+            size
+        };
+        math::collision::validateObstacleGeometry(geometry);
+        geometries.push_back(std::move(geometry));
     }
+    return geometries;
+}
 
-    const Eigen::Vector3d position = Eigen::Map<const Eigen::Vector3d>(
-        data_->geom_xpos + 3 * obstacle_geom_id_
-    );
-    const Eigen::Matrix3d orientation = Eigen::Map<
-        const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>
-    >(data_->geom_xmat + 9 * obstacle_geom_id_);
-    const Eigen::Vector3d size = Eigen::Map<const Eigen::Vector3d>(
-        model_->geom_size + 3 * obstacle_geom_id_
-    );
-
-    const math::collision::ObstacleGeometry geometry{
-        type,
-        position,
-        orientation,
-        size
-    };
-    math::collision::validateObstacleGeometry(geometry);
-    return geometry;
+std::size_t Fr3Mujoco::obstacleCount() const
+{
+    return obstacle_geom_ids_.size();
 }
 
 std::array<Fr3Mujoco::LinkCapsuleEndpoints, Fr3Mujoco::kDof>
