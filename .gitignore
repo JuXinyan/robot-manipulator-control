@@ -90,3 +90,6 @@ logs/
 /higher_dof_control/simulate/
 
 local/
+# Local agent instructions
+.agents/
+AGENTS.md

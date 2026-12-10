@@ -1,4 +1,0 @@
-interface:
-  display_name: "Project Context"
-  short_description: "Route repository tasks to the minimum necessary files"
-  default_prompt: "Classify this repository task and identify the smallest file set needed before inspecting code."
