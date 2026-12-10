@@ -21,6 +21,19 @@ namespace experiments {
 
 namespace {
 
+constexpr double kHocbfCenterlineDistanceTolerance = 1e-12;
+
+const char* hocbfBarrierFormName(const HocbfBarrierForm form)
+{
+    switch (form) {
+    case HocbfBarrierForm::SquaredDistance:
+        return "squared_distance";
+    case HocbfBarrierForm::Clearance:
+        return "clearance";
+    }
+    return "unknown";
+}
+
 Eigen::Matrix3d ellipseOrientation(
     const Eigen::Matrix3d& home_orientation,
     const Eigen::Vector3d& rotation_degrees
@@ -191,6 +204,7 @@ SphereHocbfEvaluation evaluateSphereHocbf(
     const fr3::Fr3Mujoco::LinkCollisionSphereKinematics& sphere,
     const math::collision::ObstacleGeometry& obstacle_geometry,
     const constraints::HocbfParameters& parameters,
+    const HocbfBarrierForm barrier_form,
     const fr3::JointVector& joint_velocity
 )
 {
@@ -212,7 +226,36 @@ SphereHocbfEvaluation evaluateSphereHocbf(
     result.clearance = distance.clearance;
     Eigen::Vector3d h_gradient_wrt_center =
         distance.gradient_wrt_center;
-    if (distance.uses_squared_distance) {
+    if (
+        distance.uses_squared_distance
+        && barrier_form == HocbfBarrierForm::Clearance
+    ) {
+        // h = rho - r_sphere - r_obs - d_safe with rho = sqrt(s). Convert the
+        // squared-distance derivatives by the chain rule:
+        //   d rho / dc   = grad_s / (2 rho)
+        //   d2 rho / dc2 = H_s / (2 rho) - grad_s grad_s^T / (4 rho^3)
+        const double rho = distance.centerline_distance;
+        if (!std::isfinite(rho) || rho <= kHocbfCenterlineDistanceTolerance) {
+            throw std::runtime_error(
+                "Sphere HOCBF clearance is non-differentiable at zero centerline distance."
+            );
+        }
+        const double inverse_two_rho = 0.5 / rho;
+        const double inverse_four_rho_cubed = 0.25 / (rho * rho * rho);
+        h_gradient_wrt_center *= inverse_two_rho;
+        const Eigen::Matrix3d clearance_hessian_wrt_center =
+            distance.hessian_wrt_center * inverse_two_rho
+            - distance.gradient_wrt_center
+                * distance.gradient_wrt_center.transpose()
+                * inverse_four_rho_cubed;
+        result.h = distance.clearance - parameters.safety_distance;
+        result.h_dot = h_gradient_wrt_center.dot(center_velocity);
+        result.second_order_drift =
+            center_velocity.dot(
+                clearance_hessian_wrt_center * center_velocity
+            )
+            + h_gradient_wrt_center.dot(center_drift);
+    } else if (distance.uses_squared_distance) {
         const double margin = sphere.sphere.radius
             + distance.obstacle_radius
             + parameters.safety_distance;
@@ -311,17 +354,6 @@ void validateHocbfExperimentConfig(
         );
     }
     if (
-        !std::isfinite(config.residual_gate_enter_clearance) ||
-        !std::isfinite(config.residual_gate_exit_clearance) ||
-        config.residual_gate_enter_clearance < 0.0 ||
-        config.residual_gate_enter_clearance >= config.residual_gate_exit_clearance ||
-        config.residual_gate_exit_clearance >= config.broad_phase_threshold
-    ) {
-        throw std::invalid_argument(
-            "Residual gate clearances must satisfy 0 <= enter < exit < broad phase threshold."
-        );
-    }
-    if (
         config.trajectory_type == HocbfTrajectoryType::EllipseArc &&
         (
             !config.ellipse_arc_axes_length.allFinite() ||
@@ -392,7 +424,6 @@ HocbfExperiment::HocbfExperiment(
 {
     validateHocbfExperimentConfig(config_);
     residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
-    last_trusted_residual_torque_estimate_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_nominal_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_applied_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
     cached_applied_residual_torque_ = Eigen::VectorXd::Zero(fr3::Fr3Mujoco::kDof);
@@ -406,10 +437,8 @@ void HocbfExperiment::onStart()
         robot_.q()
     ).T_ee.block<3, 3>(0, 0);
     residual_torque_estimate_.setZero();
-    last_trusted_residual_torque_estimate_.setZero();
     cached_applied_residual_torque_.setZero();
     cached_commanded_joint_acceleration_.setZero();
-    residual_compensation_gated_ = false;
     cached_mass_matrix_.resize(fr3::Fr3Mujoco::kDof, fr3::Fr3Mujoco::kDof);
     cached_bias_compensation_.resize(fr3::Fr3Mujoco::kDof);
     log_.start();
@@ -528,6 +557,10 @@ void HocbfExperiment::onStart()
         {"broad_phase_threshold_m", metadataValue(config_.broad_phase_threshold)},
         {"activation_threshold_m", metadataValue(config_.activation_threshold)},
         {"hocbf_safety_distance_m", metadataValue(config_.hocbf.safety_distance)},
+        {
+            "hocbf_barrier_form",
+            hocbfBarrierFormName(config_.hocbf_barrier_form)
+        },
         {"hocbf_k1", metadataValue(config_.hocbf.k1)},
         {"hocbf_k2", metadataValue(config_.hocbf.k2)},
         {
@@ -538,8 +571,6 @@ void HocbfExperiment::onStart()
             "residual_compensation_alpha",
             metadataValue(config_.residual_compensation_alpha)
         },
-        {"residual_gate_enter_clearance_m", metadataValue(config_.residual_gate_enter_clearance)},
-        {"residual_gate_exit_clearance_m", metadataValue(config_.residual_gate_exit_clearance)},
         {
             "minimum_evaluated_clearance_scope",
             "links_passing_bounding_sphere_broad_phase"
@@ -637,6 +668,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
                 sphere,
                 obstacle_geometry,
                 config_.hocbf,
+                config_.hocbf_barrier_form,
                 joint_state.velocity
             );
             if (
@@ -732,27 +764,6 @@ void HocbfExperiment::onControlStep(double simulation_time)
         }
     }
 
-    const double minimum_clearance =
-        hocbf_metrics.minimum_evaluated_clearance_m;
-    const bool entering_contact_risk =
-        !residual_compensation_gated_
-        && std::isfinite(minimum_clearance)
-        && minimum_clearance < config_.residual_gate_enter_clearance;
-    if (entering_contact_risk) {
-        residual_compensation_gated_ = true;
-        if (last_trusted_residual_torque_estimate_.size()
-                == fr3::Fr3Mujoco::kDof
-            && last_trusted_residual_torque_estimate_.allFinite()) {
-            residual_torque_estimate_ = last_trusted_residual_torque_estimate_;
-        } else {
-            residual_torque_estimate_.setZero();
-        }
-    } else if (residual_compensation_gated_
-               && (!std::isfinite(minimum_clearance)
-                   || minimum_clearance > config_.residual_gate_exit_clearance)) {
-        residual_compensation_gated_ = false;
-    }
-
     controllers::JointAccelerationLinearConstraints hocbf_constraints;
     const Eigen::Index active_constraint_count =
         static_cast<Eigen::Index>(latest_hocbf_constraints_.size());
@@ -781,7 +792,6 @@ void HocbfExperiment::onControlStep(double simulation_time)
     cached_bias_compensation_ = robot_.biasCompensation();
     const std::optional<Eigen::VectorXd> torque_residual_for_qp =
         config_.enable_residual_compensation
-        && !residual_compensation_gated_
         && residual_torque_estimate_.size() == fr3::Fr3Mujoco::kDof
         && residual_torque_estimate_.allFinite()
             ? std::optional<Eigen::VectorXd>(residual_torque_estimate_)
@@ -852,15 +862,14 @@ void HocbfExperiment::onControlStep(double simulation_time)
     if (!config_.enable_residual_compensation) {
         residual_torque_estimate_.setZero();
         cached_applied_residual_torque_.setZero();
-    } else if (!residual_compensation_gated_
-               && residual_torque_estimate_.size() == cached_nominal_torque_.size()
+    } else if (residual_torque_estimate_.size() == cached_nominal_torque_.size()
                && residual_torque_estimate_.allFinite()) {
         cached_applied_residual_torque_ = residual_torque_estimate_;
     } else {
         cached_applied_residual_torque_.setZero();
     }
     cached_applied_torque_ = cached_nominal_torque_;
-    if (config_.enable_residual_compensation && !residual_compensation_gated_) {
+    if (config_.enable_residual_compensation) {
         cached_applied_torque_ += cached_applied_residual_torque_;
     }
     if (!cached_applied_torque_.allFinite()) {
@@ -903,8 +912,7 @@ void HocbfExperiment::onControlStep(double simulation_time)
     latest_profiling_.numerical_link_point_fallback_count = 0.0;
     latest_profiling_.fallback_activated =
         latest_control_result_.fallback_activated ? 1.0 : 0.0;
-    latest_profiling_.residual_compensation_gated =
-        residual_compensation_gated_ ? 1.0 : 0.0;
+    latest_profiling_.residual_compensation_gated = 0.0;
 
     const tasks::CartesianError error =
         tasks::computeCartesianError(reference, cartesian_state);
@@ -975,15 +983,13 @@ void HocbfExperiment::onPhysicsStepCompleted(double)
     }
     if (!config_.enable_residual_compensation) {
         residual_torque_estimate_.setZero();
-    } else if (!residual_compensation_gated_ && measured_residual.allFinite()) {
+    } else if (measured_residual.allFinite()) {
         residual_torque_estimate_ =
             (1.0 - config_.residual_compensation_alpha)
                 * residual_torque_estimate_
             + config_.residual_compensation_alpha * measured_residual;
         if (!residual_torque_estimate_.allFinite()) {
             residual_torque_estimate_.setZero();
-        } else {
-            last_trusted_residual_torque_estimate_ = residual_torque_estimate_;
         }
     }
     log_.setTorqueCompensationResidual(

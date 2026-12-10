@@ -1,190 +1,209 @@
 # robot-manipulator-control
 
-A C++/MuJoCo learning project to build a reusable robot manipulator control stack, starting from a minimal 2-DOF validation sandbox and extending to a higher-DOF manipulator.
+A C++/MuJoCo learning project to build a reusable robot manipulator control stack, starting from a minimal 2-DOF validation sandbox and extending to a 7-DOF Franka Research 3 (FR3).
 
-The 2-DOF validation sandbox was developed with MuJoCo 3.7.0, while the higher-DOF FR3 project uses MuJoCo 3.11.0.
+The main focus of the FR3 project is task-space control, redundancy resolution, constrained inverse dynamics, and collision avoidance using high-order control barrier functions (HOCBFs).
 
-## Table of Contents
-- [Project Structure](#project-structure)
-- [1. Two-DOF Robot Arm Validation and Simple Control](#1-two-dof-robot-arm-validation-and-simple-control)
-  - [1.1 Overview and Setup](#11-overview-and-setup)
-  - [1.2 Validation](#12-validation)
-    - [1.2.1 Forward Kinematics](#121-forward-kinematics)
-    - [1.2.2 Jacobian](#122-jacobian)
-    - [1.2.3 Dynamics Validation](#123-dynamics-validation-partial)
-  - [1.3 Task-Space PD Control](#13-task-space-pd-control)
-- [2. Higher-DOF Manipulator Control](#2-higher-dof-manipulator-control)
-  - [2.1 Overview and Setup](#21-overview-and-setup)
+## 1. FR3 Manipulator Control
 
-## Project Structure
+The robot model is based on the Franka Research 3 model from MuJoCo Menagerie. See [FR3 Kinematic Configuration](https://frankarobotics.github.io/docs/robot_specifications.html#kinematic-configuration).
+
+### 1.1 Control Methods
+
+The following control methods are implemented:
+
+- Cartesian task-space PD control
+- Redundancy resolution and null-space stabilization
+- Inverse dynamics QP
+- Collision avoidance using HOCBF constraints
+- Residual torque compensation for controller–plant model mismatch
+
+### 1.2 Inverse Dynamics QP
+
+The inverse dynamics QP computes joint accelerations and torques for Cartesian trajectory tracking under the robot dynamics and control constraints.
+
+The nominal rigid-body dynamics are written as
+
+```math
+M(q)\ddot{q}+b(q,\dot{q})=\tau
+```
+
+The QP formulation allows additional constraints, such as HOCBF constraints, to be included in the control problem.
+
+### 1.3 Collision Avoidance using HOCBFs
+
+Robot links are approximated by a set of collision spheres. The distance between each collision sphere and the obstacle is calculated from their geometry.
+
+Two barrier functions are implemented:
+
+- Normalized squared-distance:
+
+```math
+h(q)=\frac{\rho(q)^2-m^2}{2m}
+```
+
+- Clearance:
+
+```math
+h(q)=\rho(q)-m
+```
+
+where $\rho$ is the distance from the collision sphere center to the obstacle center or centerline, and $m$ includes the corresponding radii and the required safety distance.
+
+Both barrier functions define the same geometric safety set, $h(q)\geq0$. The clearance form directly represents the remaining safety distance, while the squared-distance form avoids taking the square root when calculating the derivatives from the squared distance.
+
+The HOCBF constraints are constructed as
+
+```math
+\psi_1=\dot{h}+k_1h
+```
+
+```math
+\phi_2=\dot{\psi}_1+k_2\psi_1
+=\ddot{h}+(k_1+k_2)\dot{h}+k_1k_2h
+```
+
+Since $\ddot{h}$ depends on the joint acceleration, the condition $\phi_2\geq0$ can be included as an inequality constraint in the inverse dynamics QP.
+
+The squared-distance form is used by default. The barrier form can be changed through `hocbf_barrier_form` in `HocbfExperimentConfig`.
+
+### 1.4 Model Mismatch and Residual Torque Compensation
+
+During the HOCBF experiments, a difference was observed between the joint accelerations calculated by the QP and those realized in MuJoCo.
+
+The acceleration realization error is defined as
+
+```math
+e_{\ddot{q}}=\ddot{q}_{\mathrm{actual}}-\ddot{q}_{\mathrm{cmd}}
+```
+
+Even when the commanded acceleration satisfies the HOCBF constraints, the actual acceleration may violate them due to controller–plant model mismatch.
+
+The residual torque is calculated from the difference between the applied torque and the nominal inverse dynamics evaluated at the actual joint acceleration:
+
+```math
+r=\tau_{\mathrm{applied}}-
+\left(M(q)\ddot{q}_{\mathrm{actual}}+b(q,\dot{q})\right)
+```
+
+An exponential moving average (EMA) is used to update the residual estimate:
+
+```math
+\hat{r}_k=(1-\alpha)\hat{r}_{k-1}+\alpha r_k
+```
+
+The residual estimate is included in the subsequent control step to reduce the acceleration realization error. The current experiments use $\alpha=0.1$.
+
+## 2. HOCBF Experiments
+
+### 2.1 Experimental Setup
+
+The FR3 tracks an elliptical arc trajectory in the presence of a static capsule-shaped obstacle.
+
+Three control configurations are compared:
+
+| Configuration | HOCBF | Residual compensation |
+|---|---|---|
+| Baseline inverse dynamics QP | Off | Off |
+| HOCBF QP | On | Off |
+| HOCBF QP with residual compensation | On | On |
+
+The first two configurations are used to compare trajectory tracking with and without collision avoidance constraints.
+
+The last two configurations are used to evaluate the effect of residual torque compensation on the HOCBF control.
+
+### 2.2 Acceleration Realization Error
+
+The joint-acceleration realization RMSE is calculated after the first 5 seconds of the experiment.
+
+| HOCBF formulation | Residual off (rad/s²) | Residual on (rad/s²) |
+|---|---:|---:|
+| Squared-distance | 10.883 | 1.381 |
+| Clearance (earlier experiment) | 10.864 | 1.384 |
+
+Residual torque compensation reduces the acceleration realization RMSE by approximately 87% in both experiments.
+
+### 2.3 HOCBF State Diagnostics
+
+The commanded and actual values of $\phi_2$, together with $\psi_1$ and $h$, are compared to investigate how the acceleration realization error affects the HOCBF constraints.
+
+- Residual off: persistent deviations in the actual second-order barrier dynamics lead to violations of the safety boundary.
+- Residual on: the acceleration realization error is reduced, and the barrier state stays close to or above the required safety boundary in the experiment.
+
+## 3. Project Structure
+
 ```text
 robot-manipulator-control/
-├── two_dof_validation/
-│   ├── models/
-│   │   └── arm2dof.xml
-│   ├── include/
-│   │   └── trajectory.hpp
-│   ├── src/
-│   │   ├── arm2dof.cpp
-│   │   └── trajectory.cpp
-│   └── CMakeLists.txt
-│
-└── higher_dof_control/        # 7-DOF FR3 control
-    ├── app/
-    │   ├── main.cpp
-    │   └── redundancy_demo.cpp
-    │
-    ├── include/
-    │   ├── fr3/                # FR3 interfaces and controllers
-    │   ├── math/               # Lie group utilities
-    │   └── ellipse_trajectory.hpp
-    │
-    ├── src/
-    │   ├── fr3/                # FR3 implementations
-    │   └── ellipse_trajectory.cpp
-    │
-    ├── tests/
-    │   ├── kinematics_test.cpp
-    │   └── redundancy_test.cpp
-    │
-    ├── scripts/                # Offline plotting utilities
-    │
-    ├── models/                 # FR3 MuJoCo models and assets
-    │
+├── two_dof_validation/       # 2-DOF kinematics and dynamics validation
+└── higher_dof_control/       # 7-DOF FR3 control
+    ├── app/                  # Control demos
+    ├── include/              # Headers
+    ├── src/                  # Implementations
+    ├── tests/                # Validation and tests
+    ├── scripts/              # Offline plotting utilities
+    ├── models/               # FR3 MuJoCo models and assets
     └── CMakeLists.txt
 ```
 
-## 1. Two-DOF Robot Arm Validation and Simple Control
-This 2-DOF model is used as a compact C++/MuJoCo learning and validation sandbox. 
+## 4. Environment and Running Procedure
 
-The main goals are to verify basic manipulator kinematics and dynamics, become familiar with MuJoCo's low-level C API, and implement a minimal task-space control loop.
+### 4.1 Environment
 
-**Running procedure:**
-```bash
-cd two_dof_validation/
-cmake -S . -B build
-cmake --build build
-./build/arm2dof
-```
-
-### 1.1 Overview and Setup
-Built a simple 2-DOF planar robot arm in MuJoCo. 
-
-**Goals**
-- Validate FK, Jacobian, and basic dynamics.
-- Implement Cartesian task-space PD tracking with gravity feedforward.
-- Become familiar with MuJoCo's low-level C API.
-
-
-**Model:**
-- Model file: `models/arm2dof.xml`.
-- The model is built by modifying [jax-double-pendulum model](https://github.com/tud-phi/ics-pa-sv/tree/main/jax_double_pendulum) used in [TU Delft RO47021 project](https://github.com/tud-phi/ics-pa-sv/tree/main) with rules [MuJoCo: XML reference](https://docs.mujoco.cn/en/stable/XMLreference.html#body-geom-fromto).
-- Both joints are revolute joints (`hinge` in MuJoCo) around the z-axis.
-- Joint state: Joint positions can be changed through `d->qpos` in `src/arm2dof.cpp` file.
-
-**C++ source**
-- `src/arm2dof.cpp` is based on MuJoCo's [`basic.cc`](https://github.com/google-deepmind/mujoco/blob/main/sample/basic.cc) example.
-- Two changes were needed:
-    - The model is loaded directly from `models/arm2dof.xml`, so the original command-line model loading code was removed.
-    - For MuJoCo 3.7.0, `mjv_moveCamera()` also needs `&scn` before `&cam`.
-- The GLFW mouse, keyboard, camera, and rendering code from `basic.cc` is kept for simple visualization.
-
-**MuJoCo path**
-- The local MuJoCo path is set manually in `CMakeLists.txt`.
-    ```cmake
-    set(MUJOCO_DIR "$ENV{HOME}/.mujoco/mujoco-3.7.0")
-    ```
-
-### 1.2 Validation
-#### 1.2.1 Forward Kinematics
-Validation: Compare the analytical FK result with MuJoCo `site_xpos`.
-
-- Analytical FK
-    - Read the current joint angles $\theta_1, \theta_2$ from `d->qpos`.
-    - Compute the end-effector $(x,y)$ position using the analytical FK of the 2-DOF planar arm.
-
-    ```math
-    x = L_1 \cos{\theta_1} + L_2 \cos{\theta_1 + \theta_2}\\
-    y = L_1 \sin{\theta_1} + L_2 \sin{\theta_1 + \theta_2}
-    ```
-
-- MuJoCo reference
-    - After `mj_step()`, some derived quantities may not yet be synchronized with the latest qpos.
-    - Call `mj_forward(m, d)` to recompute the derived quantities from the current state.
-    - Read the MuJoCo-computed world-frame end-effector position from `d->site_xpos`.
-
-#### 1.2.2 Jacobian
-- Analytical Jacobian
-    - Take partial derivative manually for the end-effector's position and store in a `Eigen::Matrix2d`.
-- MuJoCo reference
-    - Use API function 
-        ```c++
-        mj_jacSite(m, d, mjtNum* jacp, mjtNum* jacr, site_id)
-        ```
-        to calculate jacobian directly. 
-    - Before previous step, create a storage area (here we use a vector whose size is `3 * n->nv`) to store `jacp` (position jacobian), then pass its pointer to `mj_jacSite`.
-
-#### 1.2.3 Dynamics Validation (partial)
-P.s. $\dot{q}$ is set to 0 as MuJoCo doesn't have direct gravity torque calculation method.
-- Analytical Dynamics
-    - Computational Dynamics
-
-      ```math
-      \tau_{g1} = m_1 g l_{c1}\cos\theta_1 + m_2 g \left( l_1\cos\theta_1 + l_{c2}\cos(\theta_1+\theta_2) \right)\\
-      \tau_{g2} = m_2 g l_{c2}\cos(\theta_1+\theta_2)
-      ```
-
-- MuJoCo `qfrc_bias`
-    - As we set $\dot{q}=0$, the velocity-dependent bias terms vanish, the `qfrc_bias` in MuJoCo `mjData` can represent corresponding gravitational torque.
-
-### 1.3 Task-Space PD Control
-Referenced [ellipse trajectory](https://github.com/tud-phi/ics-pa-sv/tree/main/jax_double_pendulum/motion_planning) and [gravity compensation & PD control](https://github.com/tud-phi/ics-pa-sv/blob/main/assignment/problem_2/task_2a-2_pd_plus_gravity_compensation_control.ipynb) in [TU Delft RO47021 project](https://github.com/tud-phi/ics-pa-sv/tree/main).
-- End-effector Reference PD Control
-
-    ```math
-    \dot{p} = J(q) \dot{q}\\
-    F_{\text{fb}} = K_p (p_{\text{ref}} - p_{\text{ee}}) + K_d (\dot{p_{\text{ref}}} - \dot{p_{\text{ee}}} )\\
-    \tau_{\text{fb}} = J^T F_{\text{fb}} 
-    ```
-
-    Note: Distinguish difference with torque and force, Joint-space and Cartesian-space.
-- Gravity Feedforward Compensation: same as Dynamics Validation part.
-- Total Control Input:
-
-  ```math
-  \tau_{\text{cmd}} = \tau_{\text{fb}} + g(q)
-  ```
-
-## 2. Higher-DOF Manipulator Control
-
-This part uses the Franka Research 3 (FR3) model from MuJoCo Menagerie and is developed with MuJoCo 3.11.0.
-
-**Environment**
 - MuJoCo 3.11.0
 - Eigen3
 - GLFW
+- OSQP
 - C++20
 
-**Running procedure:**
+### 4.2 Build
+
 ```bash
 cd higher_dof_control/
 cmake -S . -B build \
     -DCMAKE_PREFIX_PATH="$HOME/.mujoco/mujoco-3.11.0"
 cmake --build build
+```
+
+### 4.3 Control Demos
+
+```bash
 ./build/fr3_control
 ./build/fr3_redundancy_demo
 ./build/fr3_qp_demo
 ./build/fr3_hocbf_demo
 ```
 
-### 2.1 Overview and Setup
+The HOCBF demo runs the three experimental configurations and saves the results in `logs/hocbf/`.
 
-**Robot model:** 
+The metadata records the experimental parameters, including the selected barrier formulation.
 
-Franka Research 3 (FR3), 7-DOF serial manipulator. See [FR3 Kinematic Configuration](https://frankarobotics.github.io/docs/robot_specifications.html#kinematic-configuration).
+### 4.4 Inspect the Model with MuJoCo
 
-**Inspect the model with MuJoCo `simulate`:**
 ```bash
 ~/.mujoco/mujoco-3.11.0/bin/simulate
 ```
+
 Then drag the desired `.xml` file into the `simulate` window.
+
+## 5. Two-DOF Robot Arm Validation and Simple Control
+
+The 2-DOF model is used as a compact C++/MuJoCo learning and validation sandbox.
+
+The main goals are to verify basic manipulator kinematics and dynamics, become familiar with MuJoCo's low-level C API, and implement a minimal task-space control loop.
+
+The validation includes:
+
+- Forward kinematics
+- Jacobian
+- Gravity torque
+- Cartesian task-space PD control with gravity feedforward
+
+This part was developed with MuJoCo 3.7.0.
+
+See [Two-DOF validation](two_dof_validation/README.md) for the implementation details and validation notes.
+
+## References
+
+- [MuJoCo](https://github.com/google-deepmind/mujoco)
+- [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie)
+- [Franka Research 3 Specifications](https://frankarobotics.github.io/docs/robot_specifications.html)

@@ -16,23 +16,20 @@
 namespace {
 
 enum class AblationGroup {
-    BaselineQp,
     BaselineQpResidualOff,
-    BaselineQpResidualOn,
-    QpHocbf
+    HocbfQpResidualOff,
+    HocbfQpResidualOn
 };
 
 std::string_view groupName(const AblationGroup group)
 {
     switch (group) {
-    case AblationGroup::BaselineQp:
-        return "baseline inverse-dynamics QP";
     case AblationGroup::BaselineQpResidualOff:
         return "baseline QP residual compensation off";
-    case AblationGroup::BaselineQpResidualOn:
-        return "baseline QP residual compensation on";
-    case AblationGroup::QpHocbf:
-        return "inverse-dynamics QP + HOCBF";
+    case AblationGroup::HocbfQpResidualOff:
+        return "HOCBF QP residual compensation off";
+    case AblationGroup::HocbfQpResidualOn:
+        return "HOCBF QP residual compensation on";
     }
     return "unknown";
 }
@@ -40,14 +37,12 @@ std::string_view groupName(const AblationGroup group)
 std::string_view logFilename(const AblationGroup group)
 {
     switch (group) {
-    case AblationGroup::BaselineQp:
-        return "baseline_inverse_dynamics_qp.csv";
     case AblationGroup::BaselineQpResidualOff:
         return "baseline_qp_residual_off.csv";
-    case AblationGroup::BaselineQpResidualOn:
-        return "baseline_qp_residual_on.csv";
-    case AblationGroup::QpHocbf:
-        return "inverse_dynamics_qp_hocbf.csv";
+    case AblationGroup::HocbfQpResidualOff:
+        return "hocbf_qp_residual_off.csv";
+    case AblationGroup::HocbfQpResidualOn:
+        return "hocbf_qp_residual_on.csv";
     }
     return "unknown.csv";
 }
@@ -137,20 +132,16 @@ int main(int argc, char** argv)
 
         constexpr double experiment_duration = 25.0;
         const AblationGroup groups[] = {
-            AblationGroup::BaselineQp,
             AblationGroup::BaselineQpResidualOff,
-            AblationGroup::BaselineQpResidualOn,
-            AblationGroup::QpHocbf
+            AblationGroup::HocbfQpResidualOff,
+            AblationGroup::HocbfQpResidualOn
         };
         for (const AblationGroup group : groups) {
             experiments::HocbfExperimentConfig config = common_config;
             config.enable_hocbf_constraints =
-                group == AblationGroup::QpHocbf;
-            if (group == AblationGroup::BaselineQpResidualOff) {
-                config.enable_residual_compensation = false;
-            } else if (group == AblationGroup::BaselineQpResidualOn) {
-                config.enable_residual_compensation = true;
-            }
+                group != AblationGroup::BaselineQpResidualOff;
+            config.enable_residual_compensation =
+                group == AblationGroup::HocbfQpResidualOn;
             config.log_path = project_root / "logs" / "hocbf"
                 / logFilename(group);
             if (ci_mode) {

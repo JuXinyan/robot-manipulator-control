@@ -23,6 +23,13 @@ enum class HocbfTrajectoryType {
     Hold
 };
 
+//   SquaredDistance: h = (rho^2 - m^2) / (2 m),  m = r_sphere + r_obs + d_safe
+//   Clearance:       h = rho - r_sphere - r_obs - d_safe
+enum class HocbfBarrierForm {
+    SquaredDistance,
+    Clearance
+};
+
 using HocbfTrajectory = std::variant<
     trajectory::EllipseTrajectory,
     trajectory::EllipseArcTrajectory,
@@ -34,9 +41,8 @@ struct HocbfExperimentConfig : QpExperimentConfig {
     bool enable_hocbf_constraints = true;
     bool enable_residual_compensation = true;
     double residual_compensation_alpha = 0.1;
-    double residual_gate_enter_clearance = 0.05;
-    double residual_gate_exit_clearance = 0.08;
     constraints::HocbfParameters hocbf;
+    HocbfBarrierForm hocbf_barrier_form = HocbfBarrierForm::SquaredDistance;
     HocbfTrajectoryType trajectory_type = HocbfTrajectoryType::EllipseArc;
     double linear_cycle_period = 5.0;
     Eigen::Vector3d linear_displacement = Eigen::Vector3d(-0.1, -0.44, -0.2);
@@ -109,12 +115,10 @@ private:
     Eigen::MatrixXd cached_mass_matrix_;
     Eigen::VectorXd cached_bias_compensation_;
     Eigen::VectorXd residual_torque_estimate_;
-    Eigen::VectorXd last_trusted_residual_torque_estimate_;
     Eigen::VectorXd cached_nominal_torque_;
     Eigen::VectorXd cached_applied_torque_;
     Eigen::VectorXd cached_applied_residual_torque_;
     Eigen::VectorXd cached_commanded_joint_acceleration_;
-    bool residual_compensation_gated_ = false;
 
     ControlStepProfiling latest_profiling_;
 
